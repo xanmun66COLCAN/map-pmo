@@ -1,15 +1,40 @@
-*.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+# Dependencias
+node_modules/
+.pnp
+.pnp.js
+
+# Variables de entorno / Secretos
+.env
+.env.local
+.env.development.local
+.env.*.local
+
+# Compilación y artefactos
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Archivos del sistema y editores
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+
+# Residuos de Android / Gradle
+*.iml
+.gradle/
 local.properties
+app/
+gradle/
+mi-sdk-android/
+build.gradle.kts
+gradle.properties
+gradlew
+gradlew.bat
+settings.gradle.kts
+captures/
+.externalNativeBuild/
+.cxx/
