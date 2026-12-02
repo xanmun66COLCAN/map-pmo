@@ -225,6 +225,7 @@ const VistaAdministracion = () => {
                 <option value="2">2 - Líder de Proyecto</option>
                 <option value="3">3 - Analista PMO</option>
                 <option value="4">4 - Sponsor</option>
+                <option value="5">5 - Miembro / Apoyo</option>
               </select>
             </div>
 
@@ -306,6 +307,7 @@ const VistaAdministracion = () => {
                             <option value="2">2 - Líder de Proyecto</option>
                             <option value="3">3 - Analista PMO</option>
                             <option value="4">4 - Sponsor</option>
+                            <option value="5">5 - Miembro / Apoyo</option>
                           </select>
                         </td>
                       </tr>

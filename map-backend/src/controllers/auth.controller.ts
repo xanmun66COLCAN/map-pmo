@@ -8,7 +8,8 @@ const MAPA_ROLES: Record<number, string> = {
   1: 'ADMINISTRADOR',
   2: 'LIDER_PMO',
   3: 'SOLICITANTE',
-  4: 'REVISOR'
+  4: 'REVISOR',
+  5: 'MIEMBRO_APOYO'
 };
 
 export const login = async (req: Request, res: Response): Promise<void> => {
@@ -24,7 +25,11 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     const result = await pool.query(query, [correo]);
 
     if (result.rows.length === 0) {
-      await registrarAuditoria(null, 'LOGIN_FALLIDO', `Intento de acceso con correo inexistente: ${correo}`);
+      await registrarAuditoria(
+        null,
+        'LOGIN_FALLIDO',
+        `Intento de acceso con correo inexistente: ${correo}`
+      );
       res.status(401).json({ message: 'Credenciales incorrectas (Usuario no encontrado)' });
       return;
     }
@@ -33,26 +38,44 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     const contrasenaValida = await bcrypt.compare(contrasena, usuario.contrasena);
 
     if (!contrasenaValida) {
-      await registrarAuditoria(usuario.id, 'LOGIN_FALLIDO', `Contraseña incorrecta para el usuario ${usuario.correo}`);
+      await registrarAuditoria(
+        usuario.id,
+        'LOGIN_FALLIDO',
+        `Contraseña incorrecta para el usuario ${usuario.correo}`
+      );
       res.status(401).json({ message: 'Credenciales incorrectas (Contraseña inválida)' });
       return;
     }
 
-    const rolNombre = MAPA_ROLES[usuario.id_rol] || 'SOLICITANTE';
+    const rolId = Number(usuario.id_rol);
+
+    if (rolId === 5) {
+      await registrarAuditoria(
+        usuario.id,
+        'LOGIN_BLOQUEADO',
+        `Intento de inicio de sesión bloqueado para el usuario ${usuario.correo} con rol ID 5 (Miembro / Apoyo).`
+      );
+      res.status(403).json({
+        message: 'Este perfil (Miembro / Apoyo) no tiene acceso habilitado para iniciar sesión.'
+      });
+      return;
+    }
+
+    const rolNombre = MAPA_ROLES[rolId] || 'SOLICITANTE';
     const secretKey = process.env.JWT_SECRET || 'clave_secreta_por_defecto';
     const token = jwt.sign(
-      { 
-        id: usuario.id,           
-        correo: usuario.correo, 
-        rol: Number(usuario.id_rol) 
+      {
+        id: usuario.id,
+        correo: usuario.correo,
+        rol: rolId
       },
       secretKey,
       { expiresIn: '8h' }
     );
 
     await registrarAuditoria(
-      usuario.id, 
-      'LOGIN_EXITOSO', 
+      usuario.id,
+      'LOGIN_EXITOSO',
       `El usuario ${usuario.correo} inició sesión exitosamente en el sistema.`
     );
 
@@ -66,7 +89,6 @@ export const login = async (req: Request, res: Response): Promise<void> => {
         rol: rolNombre
       }
     });
-
   } catch (error: any) {
     console.error('❌ Error en el controlador de login:', error);
     res.status(500).json({ message: 'Error interno del servidor', error: error.message });

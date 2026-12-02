@@ -8,6 +8,8 @@ import adminRoutes from './routes/admin.routes';
 import kpiRoutes from './routes/kpi.routes';
 import comitesRoutes from './routes/comite.routes'; // 👈 1. Importa las rutas de comités
 import comiteRoutes from './routes/comite.routes';
+import recursosRoutes from './routes/recursos.routes';
+
 
 // Configuración de variables de entorno
 dotenv.config();
@@ -45,3 +47,6 @@ app.get('/', (req: Request, res: Response) => {
 app.listen(PORT, () => {
   console.log(`📡 Servidor corriendo en: http://localhost:${PORT}`);
 });
+
+// Junto a tus otras rutas (comites, proyectos, admin...)
+app.use('/api/recursos', recursosRoutes);

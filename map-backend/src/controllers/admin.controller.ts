@@ -36,46 +36,67 @@ export const obtenerUsuarios = async (req: AuthRequest, res: Response): Promise<
 // ➕ 2. Crear un nuevo usuario
 export const crearUsuarioAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { nombre, correo, contrasena, id_rol } = req.body;
+    const nombre = (req.body?.nombre ?? '').toString().trim();
+    const correo = (req.body?.correo ?? req.body?.email ?? '').toString().trim().toLowerCase();
+    const idRol = Number(req.body?.id_rol ?? req.body?.rol_id ?? req.body?.rolId);
+    const contrasenaPlano = (
+      req.body?.contrasena ??
+      req.body?.password ??
+      'MapPmo2026!'
+    ).toString();
 
-    if (!nombre || !correo || !contrasena || !id_rol) {
+    if (!nombre || !correo || !contrasenaPlano || !idRol || Number.isNaN(idRol)) {
       res.status(400).json({ success: false, message: 'Todos los campos son obligatorios.' });
       return;
     }
 
     // Verificar si el correo ya existe
-    const usuarioExistente = await pool.query('SELECT * FROM usuarios WHERE LOWER(correo) = LOWER($1)', [correo]);
+    const usuarioExistente = await pool.query(
+      'SELECT id FROM usuarios WHERE LOWER(correo) = LOWER($1)',
+      [correo]
+    );
     if (usuarioExistente.rows.length > 0) {
       res.status(400).json({ success: false, message: 'El correo electrónico ya está registrado.' });
       return;
     }
 
     const saltRounds = 10;
-    const contrasenaHash = await bcrypt.hash(contrasena, saltRounds);
+    const contrasenaHash = await bcrypt.hash(contrasenaPlano, saltRounds);
 
     const query = `
       INSERT INTO usuarios (nombre, correo, contrasena, id_rol) 
       VALUES ($1, $2, $3, $4) 
       RETURNING id, nombre, correo, id_rol;
     `;
-    const result = await pool.query(query, [nombre, correo, contrasenaHash, Number(id_rol)]);
+    const result = await pool.query(query, [nombre, correo, contrasenaHash, idRol]);
     const nuevoUsuario = result.rows[0];
+
+    const rolQuery = await pool.query('SELECT nombre_rol FROM roles WHERE id = $1', [idRol]);
+    const nombreRol = rolQuery.rows[0]?.nombre_rol || 'Miembro / Apoyo';
 
     // 📝 Registrar la creación en la auditoría
     await registrarAuditoria(
-      Number(req.usuario?.id), 
-      'CREAR_USUARIO', 
-      `Se creó el usuario ${correo} con rol ID ${id_rol}.`
+      Number(req.usuario?.id),
+      'CREAR_USUARIO',
+      `Se creó el usuario ${correo} con rol ID ${idRol}.`
     );
 
     res.status(201).json({
       success: true,
       message: '¡Usuario creado exitosamente!',
-      usuario: nuevoUsuario,
+      usuario: {
+        ...nuevoUsuario,
+        rol: { nombre_rol: nombreRol },
+        roles: { nombre_rol: nombreRol }
+      },
     });
   } catch (error: any) {
     console.error('❌ Error al crear usuario:', error);
-    res.status(500).json({ success: false, message: 'Error interno al registrar el usuario', error: error.message });
+    res.status(500).json({
+      success: false,
+      message: 'Error interno al registrar el usuario',
+      error: error.message
+    });
   }
 };
 

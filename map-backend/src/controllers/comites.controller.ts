@@ -12,7 +12,38 @@ interface AgendarComiteBody {
     idUsuario?: number;
 }
 
-export const agendarComite = async (req: Request<{}, {}, AgendarComiteBody>, res: Response): Promise<Response> => {
+interface ActualizarComiteBody {
+    fechaHora: string;
+    motivo?: string;
+    idUsuario?: number;
+}
+
+function resolverUsuarioId(req: Request, bodyUsuarioId?: number): number | null {
+    const reqConUsuario = req as Request & {
+        user?: { id?: number | string; userId?: number | string };
+        usuario?: { id?: number | string; userId?: number | string };
+    };
+
+    const candidato =
+        bodyUsuarioId ??
+        reqConUsuario.user?.id ??
+        reqConUsuario.user?.userId ??
+        reqConUsuario.usuario?.id ??
+        reqConUsuario.usuario?.userId ??
+        null;
+
+    if (candidato === null || candidato === undefined || candidato === '') {
+        return null;
+    }
+
+    const parsedId = Number(candidato);
+    return Number.isInteger(parsedId) && parsedId > 0 ? parsedId : null;
+}
+
+export const agendarComite = async (
+    req: Request<{}, {}, AgendarComiteBody>,
+    res: Response
+): Promise<Response> => {
     try {
         const { titulo, tipo, fechaHora, idProyecto, descripcion, idUsuario } = req.body;
 
@@ -23,9 +54,8 @@ export const agendarComite = async (req: Request<{}, {}, AgendarComiteBody>, res
             });
         }
 
-        // En agendarComite y actualizarComite, cambia esto:
-        const usuarioAccionId = idUsuario || (req as any).usuario?.id ? Number((req as any).usuario.id) : null;   
-        
+        const usuarioAccionId = resolverUsuarioId(req, idUsuario);
+
         const resultado = await prisma.$transaction(async (tx) => {
             // 1. Crear el registro del comité
             const nuevoComite = await tx.comite.create({
@@ -40,34 +70,36 @@ export const agendarComite = async (req: Request<{}, {}, AgendarComiteBody>, res
 
             // 2. Determinar a qué usuarios notificar
             let idsUsuarios: number[] = [];
-            if (usuarioAccionId) idsUsuarios.push(Number(usuarioAccionId));
+            if (usuarioAccionId) {
+                idsUsuarios.push(usuarioAccionId);
+            }
 
             const asignaciones = await tx.asignacionRecurso.findMany({
                 where: { proyecto_id: idProyecto },
                 select: { usuario_id: true }
             });
 
-            const asignadosIds = asignaciones.map(a => a.usuario_id);
+            const asignadosIds = asignaciones.map((a) => a.usuario_id);
             idsUsuarios = [...new Set([...idsUsuarios, ...asignadosIds])];
 
             // 3. Generar las notificaciones masivas para la campana
             if (idsUsuarios.length > 0) {
                 await tx.notificacion.createMany({
-                    data: idsUsuarios.map(uid => ({
+                    data: idsUsuarios.map((uid) => ({
                         idUsuario: uid,
                         titulo: `📅 Nuevo Comité: ${titulo}`,
                         mensaje: `Se ha agendado un comité de tipo "${tipo || 'Seguimiento'}" para la fecha ${new Date(fechaHora).toLocaleString()}.`,
-                        tipo: "comite",
+                        tipo: 'comite',
                         leida: false
                     }))
                 });
             }
 
-            // 4. 🟢 Registrar en el Log de Auditoría usando `logs_auditoria`
+            // 4. Registrar en el Log de Auditoría usando `logs_auditoria`
             await tx.logs_auditoria.create({
                 data: {
                     id_proyecto: idProyecto,
-                    id_usuario_accion: usuarioAccionId ? Number(usuarioAccionId) : null,
+                    id_usuario_accion: usuarioAccionId,
                     campo_modificado: 'comite_creado',
                     valor_anterior: null,
                     valor_nuevo: `Comité: ${titulo} (${tipo || 'Seguimiento'})`,
@@ -83,7 +115,6 @@ export const agendarComite = async (req: Request<{}, {}, AgendarComiteBody>, res
             message: 'Comité agendado, notificado y auditado exitosamente.',
             data: resultado
         });
-
     } catch (error) {
         console.error('Error al agendar comité:', error);
         return res.status(500).json({
@@ -93,13 +124,15 @@ export const agendarComite = async (req: Request<{}, {}, AgendarComiteBody>, res
     }
 };
 
-export const actualizarComite = async (req: Request, res: Response): Promise<Response> => {
+export const actualizarComite = async (
+    req: Request<{ id: string }, {}, ActualizarComiteBody>,
+    res: Response
+): Promise<Response> => {
     try {
         const { id } = req.params;
-        const { fechaHora, motivo, idUsuario } = req.body; // 👈 1. Añadimos idUsuario aquí
-        
-        // 2. Capturamos el ID priorizando el body o el token JWT (req.usuario)
-        const usuarioAccionId = idUsuario || ((req as any).usuario?.id ? Number((req as any).usuario.id) : null);
+        const { fechaHora, motivo, idUsuario } = req.body;
+
+        const usuarioAccionId = resolverUsuarioId(req, idUsuario);
 
         const resultado = await prisma.$transaction(async (tx) => {
             // Buscamos el comité actual para registrar el valor anterior
@@ -110,18 +143,20 @@ export const actualizarComite = async (req: Request, res: Response): Promise<Res
             // 1. Actualizamos el comité
             const comiteActualizado = await tx.comite.update({
                 where: { id: Number(id) },
-                data: { 
-                    fechaHora: new Date(fechaHora),
+                data: {
+                    fechaHora: new Date(fechaHora)
                 }
             });
 
-            // 2. 🟢 Registro detallado en el Log de Auditoría vinculado al usuario real
+            // 2. Registro detallado en el Log de Auditoría vinculado al usuario real
             await tx.logs_auditoria.create({
                 data: {
                     id_proyecto: comiteActualizado.idProyecto,
-                    id_usuario_accion: usuarioAccionId ? Number(usuarioAccionId) : null,
+                    id_usuario_accion: usuarioAccionId,
                     campo_modificado: 'fecha_hora_comite',
-                    valor_anterior: comiteAnterior?.fechaHora ? new Date(comiteAnterior.fechaHora).toISOString() : null,
+                    valor_anterior: comiteAnterior?.fechaHora
+                        ? new Date(comiteAnterior.fechaHora).toISOString()
+                        : null,
                     valor_nuevo: new Date(fechaHora).toISOString(),
                     fecha_transaccion: new Date()
                 }
@@ -144,8 +179,10 @@ export const actualizarComite = async (req: Request, res: Response): Promise<Res
     }
 };
 
-// 🟢 FUNCIÓN RECUPERADA Y EXPORTADA PARA LAS RUTAS
-export const obtenerComitesPorProyecto = async (req: Request<{ idProyecto: string }>, res: Response): Promise<Response> => {
+export const obtenerComitesPorProyecto = async (
+    req: Request<{ idProyecto: string }>,
+    res: Response
+): Promise<Response> => {
     try {
         const { idProyecto } = req.params;
         const comites = await prisma.comite.findMany({
