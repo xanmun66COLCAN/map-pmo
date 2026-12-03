@@ -10,6 +10,21 @@ const ROLES_BASE_PREDETERMINADOS = [
     { id: 5, nombre_rol: 'Miembro / Apoyo' }
 ];
 
+const esUsuarioAdmin = () => {
+        try {
+            const raw = localStorage.getItem('usuario') || localStorage.getItem('user');
+            if (!raw) return false;
+            const user = JSON.parse(raw);
+            const rolTexto = String(
+                user?.rol || user?.nombre_rol || user?.roles?.nombre_rol || ''
+            ).toUpperCase();
+            const rolId = Number(user?.id_rol ?? user?.rol_id ?? 0);
+            return rolTexto.includes('ADMIN') || rolId === 1;
+        } catch {
+            return false;
+        }
+    };
+
 export const GestionRecursos = ({ idProyecto, tienePrivilegios = true }) => {
     const [asignaciones, setAsignaciones] = useState([]);
     const [usuariosDisponibles, setUsuariosDisponibles] = useState([]);
@@ -42,17 +57,35 @@ export const GestionRecursos = ({ idProyecto, tienePrivilegios = true }) => {
         return match?.nombre_rol || 'Miembro / Apoyo';
     };
 
+    const esAdmin = (() => {
+        try {
+            const raw = localStorage.getItem('usuario') || localStorage.getItem('user');
+            if (!raw) return false;
+            const user = JSON.parse(raw);
+            const rolTexto = String(
+                user?.rol || user?.nombre_rol || user?.roles?.nombre_rol || ''
+            ).toUpperCase();
+            const rolId = Number(user?.id_rol ?? user?.rol_id ?? 0);
+            return rolTexto.includes('ADMIN') || rolId === 1;
+        } catch {
+            return false;
+        }
+    })();
+
     const cargarDatosRecursos = async () => {
         if (!idProyecto) return;
         setCargando(true);
         setMensaje(null);
 
         try {
+            let dataProyectoRecursos = null;
+
             try {
                 const resAsig = await api.get(`/recursos/proyecto/${idProyecto}`);
+                dataProyectoRecursos = resAsig.data;
                 const listaAsig =
-                    resAsig.data?.asignaciones ||
-                    resAsig.data?.data?.asignaciones ||
+                    dataProyectoRecursos?.asignaciones ||
+                    dataProyectoRecursos?.data?.asignaciones ||
                     [];
                 setAsignaciones(Array.isArray(listaAsig) ? listaAsig : []);
             } catch {
@@ -60,19 +93,34 @@ export const GestionRecursos = ({ idProyecto, tienePrivilegios = true }) => {
             }
 
             let listaUsuarios = [];
-            try {
-                const resAdmin = await api.get('/admin/usuarios');
-                listaUsuarios =
-                    resAdmin.data?.usuarios ||
-                    resAdmin.data?.data?.usuarios ||
-                    (Array.isArray(resAdmin.data) ? resAdmin.data : []);
-                if (Array.isArray(resAdmin.data?.roles) && resAdmin.data.roles.length > 0) {
-                    setRolesDisponibles(resAdmin.data.roles);
-                }
-            } catch {
+            let obtenidoDesdeAdmin = false;
+
+            if (esUsuarioAdmin()) {
                 try {
-                    const resRec = await api.get(`/recursos/proyecto/${idProyecto}`);
-                    listaUsuarios = resRec.data?.usuarios || [];
+                    const resAdmin = await api.get('/admin/usuarios');
+                    listaUsuarios =
+                        resAdmin.data?.usuarios ||
+                        resAdmin.data?.data?.usuarios ||
+                        (Array.isArray(resAdmin.data) ? resAdmin.data : []);
+                    if (Array.isArray(resAdmin.data?.roles) && resAdmin.data.roles.length > 0) {
+                        setRolesDisponibles(resAdmin.data.roles);
+                    }
+                    obtenidoDesdeAdmin = true;
+                } catch {
+                    obtenidoDesdeAdmin = false;
+                }
+            }
+
+            if (!obtenidoDesdeAdmin) {
+                try {
+                    if (!dataProyectoRecursos) {
+                        const resRec = await api.get(`/recursos/proyecto/${idProyecto}`);
+                        dataProyectoRecursos = resRec.data;
+                    }
+                    listaUsuarios =
+                        dataProyectoRecursos?.usuarios ||
+                        dataProyectoRecursos?.data?.usuarios ||
+                        [];
                 } catch (err) {
                     console.error('Error al cargar usuarios disponibles:', err);
                     setMensaje({
@@ -325,14 +373,16 @@ export const GestionRecursos = ({ idProyecto, tienePrivilegios = true }) => {
                             <UserPlus size={16} className="text-[#A855F7]" />
                             Asignar Nuevo Integrante
                         </h3>
-                        <button
-                            type="button"
-                            onClick={abrirModalNuevoUsuario}
-                            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#0B0A0F] hover:bg-purple-950/40 text-purple-300 border border-[#2D2845] hover:border-[#A855F7]/50 transition-colors cursor-pointer"
-                        >
-                            <UserPlus size={13} />
-                            Nuevo usuario
-                        </button>
+                        {esAdmin && (
+                            <button
+                                type="button"
+                                onClick={abrirModalNuevoUsuario}
+                                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-[#0B0A0F] hover:bg-purple-950/40 text-purple-300 border border-[#2D2845] hover:border-[#A855F7]/50 transition-colors cursor-pointer"
+                            >
+                                <UserPlus size={13} />
+                                Nuevo usuario
+                            </button>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

@@ -13,7 +13,7 @@ const api = axios.create({
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token') || localStorage.getItem('authToken');
-    
+
     if (token) {
       // Inyección segura de cabeceras para compatibilidad con Axios v1+
       config.headers = config.headers || {};
@@ -26,7 +26,7 @@ api.interceptors.request.use(
   }
 );
 
-// Interceptor de Respuesta: maneja timeouts y peticiones no autorizadas
+// Interceptor de Respuesta: maneja timeouts y sesiones expiradas (401)
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -34,8 +34,11 @@ api.interceptors.response.use(
       console.error('⏱️ Tiempo de espera agotado: El backend no respondió a tiempo.');
     }
 
-    // Si el servidor devuelve 401 o 403 (No autorizado / Prohibido)
-    if (error.response && (error.response.status === 401 || error.response.status === 403)) {
+    const status = error.response?.status;
+
+    // Solo cerrar sesión ante 401 (No autorizado / token inválido o expirado).
+    // Un 403 indica falta de permisos para una ruta específica, no sesión caducada.
+    if (status === 401) {
       console.warn('🔒 Sesión inválida o expirada. Limpiando tokens de autenticación...');
 
       // Limpieza de las llaves estandarizadas de sesión
@@ -46,12 +49,14 @@ api.interceptors.response.use(
       localStorage.removeItem('user_role');
 
       // Ruta destino de login (ajusta a '/login' si no es la raíz)
-      const LOGIN_ROUTE = '/'; 
+      const LOGIN_ROUTE = '/';
 
       // Redirección condicional para prevenir bucle infinito
       if (window.location.pathname !== LOGIN_ROUTE) {
         window.location.href = LOGIN_ROUTE;
       }
+    } else if (status === 403) {
+      console.warn('⛔ Acceso denegado (403) en la petición:', error.config?.url);
     }
 
     return Promise.reject(error);
