@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
+import { crearNotificacion } from '../helpers/notificacion.helper';
 
 function resolverUsuarioId(req: Request): number | null {
     const reqExt = req as Request & {
@@ -102,6 +101,7 @@ export const asignarRecursoProyecto = async (
         }
 
         const actorId = resolverUsuarioId(req);
+        const porcentajeFinal = Number.isNaN(dedicacion) ? 100 : dedicacion;
 
         const nuevaAsignacion = await prisma.$transaction(async (tx) => {
             const creada = await tx.asignacionRecurso.create({
@@ -109,7 +109,7 @@ export const asignarRecursoProyecto = async (
                     proyecto_id: idProyecto,
                     usuario_id: usuarioId,
                     rol,
-                    porcentaje_asignacion: Number.isNaN(dedicacion) ? 100 : dedicacion,
+                    porcentaje_asignacion: porcentajeFinal,
                     fecha_desde: new Date()
                 },
                 include: {
@@ -140,6 +140,16 @@ export const asignarRecursoProyecto = async (
 
             return creada;
         });
+
+        // Notificar al integrante asignado (si quien asignó es distinto)
+        if (actorId !== usuarioId) {
+            await crearNotificacion({
+                idUsuario: usuarioId,
+                titulo: `👥 Asignado al proyecto ${idProyecto}`,
+                mensaje: `Te asignaron el rol "${rol}" con ${porcentajeFinal}% de dedicación.`,
+                tipo: 'recurso'
+            });
+        }
 
         return res.status(201).json({
             success: true,
@@ -189,6 +199,16 @@ export const eliminarAsignacionRecurso = async (
 
         if (!eliminada) {
             return res.status(404).json({ success: false, error: 'Asignación no encontrada.' });
+        }
+
+        // Notificar al integrante removido (si quien removió es distinto)
+        if (actorId !== eliminada.usuario_id) {
+            await crearNotificacion({
+                idUsuario: eliminada.usuario_id,
+                titulo: `👥 Removido del proyecto ${eliminada.proyecto_id}`,
+                mensaje: `Se retiró tu asignación (${eliminada.rol || 'Sin rol'}) en el proyecto.`,
+                tipo: 'recurso'
+            });
         }
 
         return res.status(200).json({ success: true, message: 'Integrante removido del proyecto.' });

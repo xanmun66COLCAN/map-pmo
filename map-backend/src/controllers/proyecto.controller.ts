@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
+import { crearNotificacionesMasivas } from '../helpers/notificacion.helper';
 
 export interface AuthRequest extends Request {
   usuario?: any;
@@ -28,6 +29,22 @@ const calcularAvanceAutomatico = (fechaInicio: Date | null, fechaFin: Date | nul
   const porcentaje = (diasTranscurridos / totalDias) * 100;
   return Math.min(Math.max(Math.round(porcentaje), 0), 100);
 };
+
+async function obtenerDestinatariosProyecto(
+  proyectoId: string,
+  propietarioId?: number | null
+): Promise<number[]> {
+  const asignaciones = await prisma.asignacionRecurso.findMany({
+    where: { proyecto_id: proyectoId },
+    select: { usuario_id: true },
+  });
+
+  const ids = asignaciones.map((a) => a.usuario_id);
+  if (propietarioId && Number(propietarioId) > 0) {
+    ids.push(Number(propietarioId));
+  }
+  return ids;
+}
 
 // GET: Dashboard
 export const getProyectosDashboard = async (_req: Request, res: Response): Promise<void> => {
@@ -781,3 +798,4 @@ export const actualizarValorKpi = async (req: Request, res: Response): Promise<v
     res.status(500).json({ success: false, message: 'Error al actualizar el KPI.', error: error.message });
   }
 };
+

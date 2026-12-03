@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
-
-const prisma = new PrismaClient();
+import prisma from '../lib/prisma';
+import { crearNotificacionesMasivas } from '../helpers/notificacion.helper';
 
 interface AgendarComiteBody {
     titulo: string;
@@ -54,66 +53,63 @@ export const agendarComite = async (
             });
         }
 
-        const usuarioAccionId = resolverUsuarioId(req, idUsuario);
+        const fechaNueva = new Date(fechaHora);
+        if (Number.isNaN(fechaNueva.getTime())) {
+            return res.status(400).json({
+                success: false,
+                error: 'La fecha y hora del comité no son válidas.'
+            });
+        }
 
-        const resultado = await prisma.$transaction(async (tx) => {
-            // 1. Crear el registro del comité
-            const nuevoComite = await tx.comite.create({
+        const usuarioAccionId = resolverUsuarioId(req, idUsuario);
+        const tipoComite = tipo || 'Seguimiento';
+
+        const { nuevoComite, idsDestinatarios } = await prisma.$transaction(async (tx) => {
+            const creada = await tx.comite.create({
                 data: {
                     titulo,
-                    tipo: tipo || 'Seguimiento',
-                    fechaHora: new Date(fechaHora),
+                    tipo: tipoComite,
+                    fechaHora: fechaNueva,
                     idProyecto,
                     descripcion
                 }
             });
-
-            // 2. Determinar a qué usuarios notificar
-            let idsUsuarios: number[] = [];
-            if (usuarioAccionId) {
-                idsUsuarios.push(usuarioAccionId);
-            }
 
             const asignaciones = await tx.asignacionRecurso.findMany({
                 where: { proyecto_id: idProyecto },
                 select: { usuario_id: true }
             });
 
-            const asignadosIds = asignaciones.map((a) => a.usuario_id);
-            idsUsuarios = [...new Set([...idsUsuarios, ...asignadosIds])];
-
-            // 3. Generar las notificaciones masivas para la campana
-            if (idsUsuarios.length > 0) {
-                await tx.notificacion.createMany({
-                    data: idsUsuarios.map((uid) => ({
-                        idUsuario: uid,
-                        titulo: `📅 Nuevo Comité: ${titulo}`,
-                        mensaje: `Se ha agendado un comité de tipo "${tipo || 'Seguimiento'}" para la fecha ${new Date(fechaHora).toLocaleString()}.`,
-                        tipo: 'comite',
-                        leida: false
-                    }))
-                });
+            const idsUsuarios: number[] = asignaciones.map((a) => a.usuario_id);
+            if (usuarioAccionId) {
+                idsUsuarios.push(usuarioAccionId);
             }
 
-            // 4. Registrar en el Log de Auditoría usando `logs_auditoria`
             await tx.logs_auditoria.create({
                 data: {
                     id_proyecto: idProyecto,
                     id_usuario_accion: usuarioAccionId,
                     campo_modificado: 'comite_creado',
                     valor_anterior: null,
-                    valor_nuevo: `Comité: ${titulo} (${tipo || 'Seguimiento'})`,
+                    valor_nuevo: `Comité: ${titulo} (${tipoComite})`,
                     fecha_transaccion: new Date()
                 }
             });
 
-            return nuevoComite;
+            return { nuevoComite: creada, idsDestinatarios: idsUsuarios };
+        });
+
+        await crearNotificacionesMasivas({
+            idsUsuarios: idsDestinatarios,
+            titulo: `📅 Nuevo Comité: ${titulo}`,
+            mensaje: `Se ha agendado un comité de tipo "${tipoComite}" para la fecha ${fechaNueva.toLocaleString()}.`,
+            tipo: 'comite'
         });
 
         return res.status(201).json({
             success: true,
             message: 'Comité agendado, notificado y auditado exitosamente.',
-            data: resultado
+            data: nuevoComite
         });
     } catch (error) {
         console.error('Error al agendar comité:', error);
@@ -129,46 +125,93 @@ export const actualizarComite = async (
     res: Response
 ): Promise<Response> => {
     try {
-        const { id } = req.params;
+        const comiteId = Number(req.params.id);
         const { fechaHora, motivo, idUsuario } = req.body;
+
+        if (!Number.isInteger(comiteId) || comiteId <= 0) {
+            return res.status(400).json({
+                success: false,
+                error: 'ID de comité inválido.'
+            });
+        }
+
+        const fechaNueva = new Date(fechaHora);
+        if (!fechaHora || Number.isNaN(fechaNueva.getTime())) {
+            return res.status(400).json({
+                success: false,
+                error: 'Debes indicar una fechaHora válida.'
+            });
+        }
 
         const usuarioAccionId = resolverUsuarioId(req, idUsuario);
 
-        const resultado = await prisma.$transaction(async (tx) => {
-            // Buscamos el comité actual para registrar el valor anterior
+        const transaccion = await prisma.$transaction(async (tx) => {
             const comiteAnterior = await tx.comite.findUnique({
-                where: { id: Number(id) }
+                where: { id: comiteId }
             });
 
-            // 1. Actualizamos el comité
+            if (!comiteAnterior) {
+                return null;
+            }
+
             const comiteActualizado = await tx.comite.update({
-                where: { id: Number(id) },
+                where: { id: comiteId },
                 data: {
-                    fechaHora: new Date(fechaHora)
+                    fechaHora: fechaNueva
                 }
             });
 
-            // 2. Registro detallado en el Log de Auditoría vinculado al usuario real
-            await tx.logs_auditoria.create({
-                data: {
-                    id_proyecto: comiteActualizado.idProyecto,
-                    id_usuario_accion: usuarioAccionId,
-                    campo_modificado: 'fecha_hora_comite',
-                    valor_anterior: comiteAnterior?.fechaHora
-                        ? new Date(comiteAnterior.fechaHora).toISOString()
-                        : null,
-                    valor_nuevo: new Date(fechaHora).toISOString(),
-                    fecha_transaccion: new Date()
-                }
-            });
+            const proyectoId = comiteActualizado.idProyecto;
 
-            return comiteActualizado;
+            const asignaciones = proyectoId
+                ? await tx.asignacionRecurso.findMany({
+                      where: { proyecto_id: proyectoId },
+                      select: { usuario_id: true }
+                  })
+                : [];
+
+            if (proyectoId) {
+                await tx.logs_auditoria.create({
+                    data: {
+                        id_proyecto: proyectoId,
+                        id_usuario_accion: usuarioAccionId,
+                        campo_modificado: 'fecha_hora_comite',
+                        valor_anterior: comiteAnterior.fechaHora
+                            ? new Date(comiteAnterior.fechaHora).toISOString()
+                            : null,
+                        valor_nuevo: fechaNueva.toISOString(),
+                        fecha_transaccion: new Date()
+                    }
+                });
+            }
+
+            return {
+                comiteActualizado,
+                idsDestinatarios: asignaciones.map((a) => a.usuario_id)
+            };
+        });
+
+        if (!transaccion) {
+            return res.status(404).json({
+                success: false,
+                error: 'Comité no encontrado.'
+            });
+        }
+
+        const detalleMotivo = motivo?.trim() ? ` Motivo: ${motivo.trim()}.` : '';
+
+        await crearNotificacionesMasivas({
+            idsUsuarios: transaccion.idsDestinatarios,
+            excluirIdUsuario: usuarioAccionId ?? undefined,
+            titulo: `🔄 Comité reprogramado: ${transaccion.comiteActualizado.titulo}`,
+            mensaje: `Nueva fecha: ${fechaNueva.toLocaleString()}.${detalleMotivo}`,
+            tipo: 'comite'
         });
 
         return res.status(200).json({
             success: true,
             message: 'Comité reprogramado y auditado con éxito',
-            data: resultado
+            data: transaccion.comiteActualizado
         });
     } catch (error) {
         console.error('Error al actualizar comité:', error);

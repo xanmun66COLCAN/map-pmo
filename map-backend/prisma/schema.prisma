@@ -173,10 +173,12 @@ model Notificacion {
   titulo    String    @db.VarChar(100)
   mensaje   String    @db.Text
   leida     Boolean?  @default(false)
-  tipo      String?   @db.VarChar(50)
+  tipo      String?   @db.VarChar(50) // Ej: 'COMITE', 'PROYECTO', 'RECURSO', 'AUDITORIA'
+  enlace    String?   @db.VarChar(255) // Ej: '/proyectos/uuid' o '/comites'
   creadoEn  DateTime? @default(now()) @map("creado_en")
 
   usuario Usuario? @relation(fields: [idUsuario], references: [id], onDelete: Cascade)
 
+  @@index([idUsuario, leida, creadoEn], map: "idx_notificaciones_usuario_leida")
   @@map("notificaciones")
 }
