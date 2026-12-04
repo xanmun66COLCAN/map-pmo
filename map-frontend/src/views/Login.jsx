@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/axiosInstance';
+import LogoMarca from '../components/LogoMarca'; // Ajusta la ruta si está en otra carpeta
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -10,7 +11,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
 
   const navigate = useNavigate();
-  const { login } = useAuth(); // Ya no necesitamos isAuthenticated aquí para redirigir
+  const { login } = useAuth();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -65,13 +66,11 @@ export default function Login() {
         <div className="absolute -bottom-10 -left-10 w-32 h-32 bg-[#22C55E]/10 rounded-full blur-3xl pointer-events-none"></div>
 
         {/* Encabezado MAP PMO */}
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-[#A855F7] to-[#22C55E]">
-            MAP PMO
-          </h1>
-          <p className="text-[#94A3B8] text-sm mt-2">
-            Ingresa al sistema de gobernanza y priorización
-          </p>
+        <div className="flex flex-col items-center text-center mb-8">
+          <LogoMarca className="justify-center" conTexto={true} />
+          <p className="text-[10px] text-[#22C55E]/90 uppercase tracking-widest font-semibold italic mt-0.5">
+              “From Ideas to Impact.”
+            </p>
         </div>
 
         {/* Formulario */}

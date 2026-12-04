@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, LogOut, Bell, Shield } from 'lucide-react';
-
 import logoMapPmo from '../assets/logo-map-pmo.png';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -155,14 +154,10 @@ const Navbar = () => {
           <img
             src={logoMapPmo}
             alt="MAP PMO Logo"
-            className="w-16 h-16 object-contain drop-shadow-[0_0_12px_rgba(34,197,94,0.4)] group-hover:drop-shadow-[0_0_16px_rgba(168,85,247,0.6)] transition-all duration-300"
+            className="w-32 h-16 object-contain drop-shadow-[0_0_12px_rgba(34,197,94,0.4)] group-hover:drop-shadow-[0_0_16px_rgba(168,85,247,0.6)] transition-all duration-300"
           />
           <div>
             <div className="flex items-center gap-2.5">
-              <h1 className="text-xl font-bold tracking-wider text-white">
-                MAP <span className="text-[#22C55E] drop-shadow-[0_0_8px_rgba(34,197,94,0.5)]">PMO</span>
-              </h1>
-
               {/* Indicador de Estado Activo */}
               <span
                 title="Database connected and online"
