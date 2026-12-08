@@ -8,31 +8,45 @@ export const ROLES = {
 
 export type RolId = (typeof ROLES)[keyof typeof ROLES];
 
+// En permissions.ts -> dentro de normalizarRol(rolRaw: unknown)
 export function normalizarRol(rolRaw: unknown): RolId | null {
+  if (rolRaw && typeof rolRaw === 'object') {
+    const obj = rolRaw as Record<string, unknown>;
+    return normalizarRol(obj.id ?? obj.id_rol ?? obj.rol_id ?? obj.nombre ?? obj.tipo_rol);
+  }
+
   if (typeof rolRaw === 'number' && [1, 2, 3, 4, 5].includes(rolRaw)) {
     return rolRaw as RolId;
   }
 
-  const limpio = String(rolRaw ?? '').trim().toUpperCase();
-  const mapa: Record<string, RolId> = {
+  const limpio = String(rolRaw ?? '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, ''); // elimina tildes (LÍDER -> LIDER)
+
+ // En permissions.ts -> dentro de normalizarRol(rolRaw: unknown)
+const mapa: Record<string, RolId> = {
     '1': ROLES.ADMIN,
     'ADMINISTRADOR': ROLES.ADMIN,
     'ADMIN': ROLES.ADMIN,
+
     '2': ROLES.LIDER_PROYECTO,
     'LIDER_PROYECTO': ROLES.LIDER_PROYECTO,
-    'LÍDER DE PROYECTO': ROLES.LIDER_PROYECTO,
+    'LIDER_PMO': ROLES.LIDER_PROYECTO,
     'LIDER': ROLES.LIDER_PROYECTO,
-    'LÍDER PMO': ROLES.LIDER_PROYECTO,
-    'LIDER PMO': ROLES.LIDER_PROYECTO,
+
     '3': ROLES.ANALISTA_PMO,
     'ANALISTA_PMO': ROLES.ANALISTA_PMO,
-    'ANALISTA PMO': ROLES.ANALISTA_PMO,
+    'SOLICITANTE': ROLES.ANALISTA_PMO,
     'ANALISTA': ROLES.ANALISTA_PMO,
+
     '4': ROLES.SPONSOR,
     'SPONSOR': ROLES.SPONSOR,
+    'REVISOR': ROLES.SPONSOR,
+
     '5': ROLES.MIEMBRO_APOYO,
     'MIEMBRO_APOYO': ROLES.MIEMBRO_APOYO,
-    'MIEMBRO': ROLES.MIEMBRO_APOYO,
   };
 
   return mapa[limpio] ?? null;

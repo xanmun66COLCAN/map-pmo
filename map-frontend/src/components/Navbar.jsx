@@ -4,7 +4,7 @@ import { User, LogOut, Bell, Shield } from 'lucide-react';
 import logoMapPmo from '../assets/logo-map-pmo.png';
 import { obtenerPermisosPorRol } from '../utils/permissions';
 
-const API_URL = import.meta.env.VITE_API_URL || '';
+import api from '../api/axiosInstance'; // Verifica si tu ruta es ../api/axiosInstance o ../utils/axiosInstance
 
 function formatearTiempoRelativo(fechaIso) {
   if (!fechaIso) return '';
@@ -55,32 +55,21 @@ const Navbar = () => {
 
   const permisos = obtenerPermisosPorRol(rolCrudo);
 
-  const obtenerHeaders = useCallback(() => {
-    const token = localStorage.getItem('token');
-    return {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-  }, []);
-
   const cargarNotificaciones = useCallback(async (mostrarCarga = false) => {
     try {
       if (mostrarCarga) setCargandoNotif(true);
-      const res = await fetch(`${API_URL}/api/notificaciones`, {
-        headers: obtenerHeaders(),
-        credentials: 'include',
-      });
-      if (!res.ok) return;
-
-      const data = await res.json();
-      const lista = Array.isArray(data) ? data : data.notificaciones || [];
+      const { data } = await api.get('/notificaciones');
+      const lista = Array.isArray(data) ? data : data?.notificaciones || [];
       setNotificaciones(lista);
     } catch (error) {
-      console.error('Error al cargar notificaciones:', error);
+      // Ignoramos silenciosamente si el endpoint aún no existe (404) o falla en segundo plano
+      if (error.response?.status !== 404) {
+        console.error('Error al cargar notificaciones:', error);
+      }
     } finally {
       if (mostrarCarga) setCargandoNotif(false);
     }
-  }, [obtenerHeaders]);
+  }, []);
 
   useEffect(() => {
     cargarNotificaciones(true);
@@ -121,6 +110,8 @@ const Navbar = () => {
   const handleCerrarSesion = () => {
     localStorage.removeItem('usuario');
     localStorage.removeItem('token');
+    localStorage.removeItem('user_role');
+    localStorage.removeItem('rol');
     navigate('/');
   };
 
@@ -131,11 +122,7 @@ const Navbar = () => {
       );
 
       try {
-        await fetch(`${API_URL}/api/notificaciones/${notif.id}/leer`, {
-          method: 'PATCH',
-          headers: obtenerHeaders(),
-          credentials: 'include',
-        });
+        await api.patch(`/notificaciones/${notif.id}/leer`);
       } catch (error) {
         console.error('Error al marcar notificación como leída:', error);
       }
@@ -148,11 +135,7 @@ const Navbar = () => {
     setNotificaciones((prev) => prev.map((n) => ({ ...n, leida: true })));
 
     try {
-      await fetch(`${API_URL}/api/notificaciones/leer-todas`, {
-        method: 'PATCH',
-        headers: obtenerHeaders(),
-        credentials: 'include',
-      });
+      await api.patch('/notificaciones/leer-todas');
     } catch (error) {
       console.error('Error al marcar todas como leídas:', error);
     }

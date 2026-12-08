@@ -6,9 +6,9 @@ import { registrarAuditoria } from '../helpers/auditoria.helper';
 
 const MAPA_ROLES: Record<number, string> = {
   1: 'ADMINISTRADOR',
-  2: 'LIDER_PMO',
-  3: 'SOLICITANTE',
-  4: 'REVISOR',
+  2: 'LIDER_PROYECTO',
+  3: 'ANALISTA_PMO',
+  4: 'SPONSOR',
   5: 'MIEMBRO_APOYO'
 };
 
@@ -86,6 +86,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
         id: usuario.id,
         nombre: usuario.nombre,
         correo: usuario.correo,
+        id_rol: rolId,
         rol: rolNombre
       }
     });
