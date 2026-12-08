@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { User, LogOut, Bell, Shield } from 'lucide-react';
 import logoMapPmo from '../assets/logo-map-pmo.png';
+import { obtenerPermisosPorRol } from '../utils/permissions';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -36,9 +37,23 @@ const Navbar = () => {
   const [notificaciones, setNotificaciones] = useState([]);
   const [cargandoNotif, setCargandoNotif] = useState(false);
 
-  const usuarioLogueado = JSON.parse(localStorage.getItem('usuario') || '{}');
+  let usuarioLogueado = {};
+  try {
+    usuarioLogueado = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
+  } catch {
+    usuarioLogueado = {};
+  }
+
   const nombreUsuario = usuarioLogueado.nombre || 'Usuario';
-  const esAdmin = usuarioLogueado.rol === 'ADMINISTRADOR';
+  const rolCrudo =
+    usuarioLogueado.rol ??
+    usuarioLogueado.tipo_rol ??
+    usuarioLogueado.id_rol ??
+    usuarioLogueado.rol_id ??
+    localStorage.getItem('rol') ??
+    localStorage.getItem('user_role');
+
+  const permisos = obtenerPermisosPorRol(rolCrudo);
 
   const obtenerHeaders = useCallback(() => {
     const token = localStorage.getItem('token');
@@ -178,7 +193,7 @@ const Navbar = () => {
         <div className="flex items-center gap-3">
 
           {/* BOTÓN DE ADMINISTRACIÓN CONDICIONADO AL ROL */}
-          {esAdmin && (
+          {permisos.puedeVerAdministracion && (
             <button
               onClick={() => navigate('/admin')}
               title="Panel de Administración"

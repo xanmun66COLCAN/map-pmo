@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { FileText, Search, AlertCircle, ArrowUpDown, ArrowLeft } from 'lucide-react';
 import api from '../api/axiosInstance';
 import { extraerLista, manejarOrdenamiento } from '../utils/pmoHelpers';
+import { obtenerPermisosPorRol } from '../utils/permissions';
 
 const ListaIniciativas = () => {
   const [iniciativas, setIniciativas] = useState([]);
@@ -19,17 +20,20 @@ const ListaIniciativas = () => {
 
   const navigate = useNavigate();
 
-  // Obtenemos el usuario logueado almacenado al iniciar sesión
-  const usuarioLogueado = JSON.parse(localStorage.getItem('usuario')) || {};
-  
-  // Definimos qué roles tienen privilegios para cambiar estados o ver acciones avanzadas
-  const tienePrivilegiosAltos = ['ADMINISTRADOR', 'LIDER_PMO'].includes(usuarioLogueado.rol);
+  // Única lectura y normalización del usuario logueado
+  let usuarioLogueado = {};
+  try {
+    usuarioLogueado = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
+  } catch {
+    usuarioLogueado = {};
+  }
+  const permisos = obtenerPermisosPorRol(usuarioLogueado.rol);
+  const puedeCambiarEstado = permisos.puedeEditarProyecto;
 
   const cargarIniciativas = useCallback(async () => {
     try {
       setCargando(true);
       setError(null);
-      // ✅ CORRECTO: Llama a la ruta global de proyectos
       const response = await api.get('/proyectos');
       const listaExtraida = extraerLista(response.data);
       setIniciativas(listaExtraida);
@@ -176,7 +180,6 @@ const ListaIniciativas = () => {
                   </div>
                 </th>
                 <th className="p-4">Descripción</th>
-                {/* Nueva columna Calificación */}
                 <th className="p-4 cursor-pointer hover:text-white transition-colors" onClick={() => toggleOrden('puntaje')}>
                   <div className="flex items-center gap-1.5">
                     Calificación 
@@ -226,7 +229,6 @@ const ListaIniciativas = () => {
                       <td className="p-4 text-gray-400 max-w-xs truncate text-xs">
                         {descripcion}
                       </td>
-                      {/* Celda de Calificación Global */}
                       <td className="p-4 text-xs">
                         <span className={`px-2.5 py-1 rounded-lg border font-bold inline-flex items-center gap-1 shadow-sm ${
                           puntajeGlobal !== null 
@@ -256,7 +258,7 @@ const ListaIniciativas = () => {
                         </span>
                       </td>
                       <td className="p-4 text-right" onClick={(e) => e.stopPropagation()}>
-                        {tienePrivilegiosAltos ? (
+                        {puedeCambiarEstado ? (
                           <select
                             disabled={procesandoId === itemId}
                             value={item.estado || 'Caso_de_Negocio'}

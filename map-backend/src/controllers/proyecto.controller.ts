@@ -8,8 +8,73 @@ export interface AuthRequest extends Request {
 
 const prisma = new PrismaClient();
 
+const ROLES = {
+  ADMIN: 1,
+  LIDER_PROYECTO: 2,
+  ANALISTA_PMO: 3,
+  SPONSOR: 4,
+  MIEMBRO_APOYO: 5,
+} as const;
+
+const MAPA_ROLES: Record<string, number> = {
+  '1': ROLES.ADMIN,
+  'ADMINISTRADOR': ROLES.ADMIN,
+  'ADMIN': ROLES.ADMIN,
+  '2': ROLES.LIDER_PROYECTO,
+  'LIDER_PROYECTO': ROLES.LIDER_PROYECTO,
+  'LÍDER DE PROYECTO': ROLES.LIDER_PROYECTO,
+  'LIDER': ROLES.LIDER_PROYECTO,
+  'LÍDER PMO': ROLES.LIDER_PROYECTO,
+  'LIDER PMO': ROLES.LIDER_PROYECTO,
+  '3': ROLES.ANALISTA_PMO,
+  'ANALISTA_PMO': ROLES.ANALISTA_PMO,
+  'ANALISTA PMO': ROLES.ANALISTA_PMO,
+  'ANALISTA': ROLES.ANALISTA_PMO,
+  '4': ROLES.SPONSOR,
+  'SPONSOR': ROLES.SPONSOR,
+  '5': ROLES.MIEMBRO_APOYO,
+  'MIEMBRO_APOYO': ROLES.MIEMBRO_APOYO,
+  'MIEMBRO': ROLES.MIEMBRO_APOYO,
+};
+
+function obtenerRolUsuario(usuario: any): number {
+  const raw =
+    usuario?.rol ??
+    usuario?.tipo_rol ??
+    usuario?.id_rol ??
+    usuario?.rol_id ??
+    usuario?.role ??
+    0;
+
+  if (typeof raw === 'number' && [1, 2, 3, 4, 5].includes(raw)) {
+    return raw;
+  }
+
+  const limpio = String(raw ?? '').trim().toUpperCase();
+  return MAPA_ROLES[limpio] ?? 0;
+}
+
+function obtenerIdUsuario(usuario: any): number | null {
+  const raw = usuario?.id ?? usuario?.userId ?? usuario?.sub;
+  const num = Number(raw);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function esRolSoloLectura(usuario: any): boolean {
+  return obtenerRolUsuario(usuario) === ROLES.SPONSOR;
+}
+
+function puedeEditarProyectoOcrearKpi(usuario: any): boolean {
+  const rol = obtenerRolUsuario(usuario);
+  return rol === ROLES.ADMIN || rol === ROLES.LIDER_PROYECTO;
+}
+
 // Función auxiliar para calcular el avance temporal estimado (0% a 100%)
-const calcularAvanceAutomatico = (fechaInicio: Date | null, fechaFin: Date | null, estadoActual: string): number => {
+const calcularAvanceAutomatico = (
+  fechaInicio: Date | null,
+  fechaFin: Date | null,
+  estadoActual: string
+): number => {
   if (estadoActual === 'Completado') return 100;
   if (estadoActual === 'Cancelado') return 0;
 
@@ -46,20 +111,135 @@ async function obtenerDestinatariosProyecto(
   return ids;
 }
 
+// 🔐 Helper 1: Obtener IDs permitidos para listados según rol (null = todos)
+async function obtenerIdsProyectosPermitidos(usuario: any): Promise<string[] | null> {
+  const rol = obtenerRolUsuario(usuario);
+
+  // Admin (1), Analista PMO (3) y Sponsor (4) tienen visibilidad global del portafolio
+  if (rol === ROLES.ADMIN || rol === ROLES.ANALISTA_PMO || rol === ROLES.SPONSOR) {
+    return null;
+  }
+
+  // Líder de Proyecto (2): proyectos asignados en asignacionRecurso o donde figura como líder
+  if (rol === ROLES.LIDER_PROYECTO) {
+    const userId = obtenerIdUsuario(usuario);
+    let idsAsignados: string[] = [];
+
+    if (userId) {
+      try {
+        const asignaciones = await (prisma as any).asignacionRecurso.findMany({
+          where: { usuario_id: userId },
+          select: { proyecto_id: true },
+        });
+        idsAsignados = asignaciones.map((a: any) => a.proyecto_id).filter(Boolean);
+      } catch (errAsignacion) {
+        console.warn('⚠️ Aviso al consultar asignacionRecurso:', errAsignacion);
+      }
+    }
+
+    const condiciones: any[] = [];
+
+    if (idsAsignados.length > 0) {
+      condiciones.push({ id: { in: idsAsignados } });
+    }
+    if (usuario?.nombre) {
+      condiciones.push({
+        lider_proyecto: { contains: String(usuario.nombre), mode: 'insensitive' },
+      });
+    }
+    if (usuario?.correo) {
+      condiciones.push({
+        lider_proyecto: { contains: String(usuario.correo), mode: 'insensitive' },
+      });
+    }
+
+    if (condiciones.length === 0) return [];
+
+    const proyectos = await prisma.proyecto.findMany({
+      where: { OR: condiciones },
+      select: { id: true },
+    });
+
+    return proyectos.map((p) => p.id);
+  }
+
+  return [];
+}
+
+// 🔐 Helper 2: Validar acceso puntual a un proyecto (soloLectura = true permite Sponsor)
+async function puedeAccederProyecto(
+  proyecto: any,
+  usuario: any,
+  soloLectura = false
+): Promise<boolean> {
+  const rol = obtenerRolUsuario(usuario);
+
+  if (rol === ROLES.ADMIN || rol === ROLES.ANALISTA_PMO) {
+    return true;
+  }
+
+  if (rol === ROLES.SPONSOR) {
+    return soloLectura;
+  }
+
+  if (rol === ROLES.LIDER_PROYECTO) {
+    const userId = obtenerIdUsuario(usuario);
+    if (userId) {
+      const vinculados = await obtenerDestinatariosProyecto(proyecto.id, null);
+      if (vinculados.includes(userId)) return true;
+    }
+
+    const liderTexto = String(proyecto.lider_proyecto || '').trim().toLowerCase();
+    const nombreUsuario = String(usuario?.nombre || '').trim().toLowerCase();
+    const correoUsuario = String(usuario?.correo || '').trim().toLowerCase();
+
+    if (
+      liderTexto &&
+      ((nombreUsuario && liderTexto.includes(nombreUsuario)) ||
+        (correoUsuario && liderTexto.includes(correoUsuario)))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 // GET: Dashboard
-export const getProyectosDashboard = async (_req: Request, res: Response): Promise<void> => {
+export const getProyectosDashboard = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const [totalProyectos, proyectosPorEstado, agregadoPresupuesto, todosLosProyectos, ultimosProyectos] = await Promise.all([
-      prisma.proyecto.count(),
+    const idsPermitidos = await obtenerIdsProyectosPermitidos(req.usuario);
+    const whereFiltro = idsPermitidos === null ? {} : { id: { in: idsPermitidos } };
+
+    const [
+      totalProyectos,
+      proyectosPorEstado,
+      agregadoPresupuesto,
+      todosLosProyectos,
+      ultimosProyectos,
+    ] = await Promise.all([
+      prisma.proyecto.count({ where: whereFiltro }),
       prisma.proyecto.groupBy({
         by: ['estado'],
+        where: whereFiltro,
         _count: { estado: true },
       }),
       prisma.proyecto.aggregate({
+        where: whereFiltro,
         _sum: { presupuesto: true, costo_real: true },
       }),
-      prisma.proyecto.findMany({ select: { fecha_inicio: true, fecha_fin: true, estado: true, presupuesto: true, costo_real: true } }),
       prisma.proyecto.findMany({
+        where: whereFiltro,
+        select: {
+          fecha_inicio: true,
+          fecha_fin: true,
+          estado: true,
+          presupuesto: true,
+          costo_real: true,
+        },
+      }),
+      prisma.proyecto.findMany({
+        where: whereFiltro,
         take: 5,
         orderBy: { fecha_inicio: 'desc' },
       }),
@@ -79,11 +259,14 @@ export const getProyectosDashboard = async (_req: Request, res: Response): Promi
 
     let sumaAvances = 0;
     if (todosLosProyectos.length > 0) {
-      todosLosProyectos.forEach(p => {
+      todosLosProyectos.forEach((p) => {
         sumaAvances += calcularAvanceAutomatico(p.fecha_inicio, p.fecha_fin, p.estado);
       });
     }
-    const promedioAvanceGeneral = todosLosProyectos.length > 0 ? Number((sumaAvances / todosLosProyectos.length).toFixed(2)) : 0;
+    const promedioAvanceGeneral =
+      todosLosProyectos.length > 0
+        ? Number((sumaAvances / todosLosProyectos.length).toFixed(2))
+        : 0;
 
     res.json({
       success: true,
@@ -97,8 +280,8 @@ export const getProyectosDashboard = async (_req: Request, res: Response): Promi
           totalCostoReal,
           variacionPresupuestaria,
           alertaDesviacionNegativa: tieneDesviacionNegativaGlobal,
-          mensajeDesviacion: tieneDesviacionNegativaGlobal 
-            ? `⚠️ Alerta: Sobrecosto detectado por valor de $${Math.abs(variacionPresupuestaria).toLocaleString()}` 
+          mensajeDesviacion: tieneDesviacionNegativaGlobal
+            ? `⚠️ Alerta: Sobrecosto detectado por valor de $${Math.abs(variacionPresupuestaria).toLocaleString()}`
             : 'Presupuesto dentro de los límites esperados',
         },
         distribucionPorEstado: estadoConteo,
@@ -122,14 +305,22 @@ export const getProyectosDashboard = async (_req: Request, res: Response): Promi
       },
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: 'Error al calcular el dashboard.', error: error.message });
+    res.status(500).json({
+      success: false,
+      message: 'Error al calcular el dashboard.',
+      error: error.message,
+    });
   }
 };
 
-// GET ALL: Obtener lista completa de proyectos (resuelve la importación de `getProyectos` en proyecto.routes.ts)
-export const getProyectos = async (_req: Request, res: Response): Promise<void> => {
+// GET ALL: Obtener lista completa de proyectos
+export const getProyectos = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
+    const idsPermitidos = await obtenerIdsProyectosPermitidos(req.usuario);
+    const whereFiltro = idsPermitidos === null ? {} : { id: { in: idsPermitidos } };
+
     const proyectos = await prisma.proyecto.findMany({
+      where: whereFiltro,
       include: {
         comites: {
           orderBy: {
@@ -150,8 +341,12 @@ export const getProyectos = async (_req: Request, res: Response): Promise<void> 
 
       return {
         ...proyecto,
-        comites: proyecto.Comite || [],
-        porcentaje_avance: calcularAvanceAutomatico(proyecto.fecha_inicio, proyecto.fecha_fin, proyecto.estado),
+        comites: proyecto.Comite || proyecto.comites || [],
+        porcentaje_avance: calcularAvanceAutomatico(
+          proyecto.fecha_inicio,
+          proyecto.fecha_fin,
+          proyecto.estado
+        ),
         alerta_desviacion_negativa: tieneDesviacion,
         diferencia_presupuesto: presupuestoNum - costoRealNum,
       };
@@ -159,11 +354,15 @@ export const getProyectos = async (_req: Request, res: Response): Promise<void> 
 
     res.status(200).json({ success: true, data: proyectosFormateados });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: 'Error al obtener proyectos.', error: error.message });
+    res.status(500).json({
+      success: false,
+      message: 'Error al obtener proyectos.',
+      error: error.message,
+    });
   }
 };
 
-// GET BY ID
+// GET BY ID (lectura permitida para Sponsor = 4)
 export const getProyectoById = async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
   try {
@@ -172,15 +371,23 @@ export const getProyectoById = async (req: AuthRequest, res: Response): Promise<
       include: {
         comites: {
           orderBy: {
-            fechaHora: 'asc', // Ordena los comités cronológicamente
+            fechaHora: 'asc',
           },
         },
-        bitacoras: true,     // Incluimos de paso las bitácoras para mantener consistencia
+        bitacoras: true,
       },
     });
 
     if (!proyecto) {
       res.status(404).json({ success: false, message: 'Proyecto no encontrado' });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyecto, req.usuario, true))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido: este proyecto no está asignado a tu perfil.',
+      });
       return;
     }
 
@@ -190,13 +397,16 @@ export const getProyectoById = async (req: AuthRequest, res: Response): Promise<
 
     const proyectoFormateado = {
       ...proyecto,
-      // Mapeamos 'Comite' a 'comites' para que en el Frontend no haya problemas de minúsculas/mayúsculas
-      comites: proyecto.Comite || [],
-      porcentaje_avance: calcularAvanceAutomatico(proyecto.fecha_inicio, proyecto.fecha_fin, proyecto.estado),
+      comites: proyecto.Comite || proyecto.comites || [],
+      porcentaje_avance: calcularAvanceAutomatico(
+        proyecto.fecha_inicio,
+        proyecto.fecha_fin,
+        proyecto.estado
+      ),
       alerta_desviacion_negativa: tieneDesviacion,
       diferencia_presupuesto: presupuestoNum - costoRealNum,
-      mensaje_desviacion: tieneDesviacion 
-        ? `⚠️ Alerta: El costo real ($${costoRealNum.toLocaleString()}) supera el presupuesto planeado ($${presupuestoNum.toLocaleString()}).` 
+      mensaje_desviacion: tieneDesviacion
+        ? `⚠️ Alerta: El costo real ($${costoRealNum.toLocaleString()}) supera el presupuesto planeado ($${presupuestoNum.toLocaleString()}).`
         : 'Presupuesto saludable',
       solicitante: {
         id: proyecto.id_usuario || null,
@@ -212,14 +422,30 @@ export const getProyectoById = async (req: AuthRequest, res: Response): Promise<
   }
 };
 
-// CREATE
+// CREATE (bloqueado para Sponsor = 4)
 export const crearProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
-  const idUsuarioAccion = req.usuario?.id 
-    ? Number(req.usuario.id) 
-    : (req.usuario?.userId ? Number(req.usuario.userId) : (req.usuario?.sub ? Number(req.usuario.sub) : null));
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
+  const idUsuarioAccion = obtenerIdUsuario(req.usuario);
 
   try {
-    const { codigo, nombre, descripcion, fecha_inicio, fecha_fin, presupuesto, departamento, lider_proyecto, estado } = req.body;
+    const {
+      codigo,
+      nombre,
+      descripcion,
+      fecha_inicio,
+      fecha_fin,
+      presupuesto,
+      departamento,
+      lider_proyecto,
+      estado,
+    } = req.body;
 
     if (!nombre || !codigo) {
       res.status(400).json({ success: false, message: 'Código y nombre son obligatorios.' });
@@ -229,8 +455,12 @@ export const crearProyecto = async (req: AuthRequest, res: Response): Promise<vo
     const estadoInicial = estado || 'Caso_de_Negocio';
     const fechaInicioParsed = fecha_inicio ? new Date(fecha_inicio) : new Date();
     const fechaFinParsed = fecha_fin ? new Date(fecha_fin) : null;
-    
-    const avanceInicial = calcularAvanceAutomatico(fechaInicioParsed, fechaFinParsed, estadoInicial);
+
+    const avanceInicial = calcularAvanceAutomatico(
+      fechaInicioParsed,
+      fechaFinParsed,
+      estadoInicial
+    );
 
     const dataProyecto: any = {
       codigo,
@@ -239,9 +469,14 @@ export const crearProyecto = async (req: AuthRequest, res: Response): Promise<vo
       fecha_inicio: fechaInicioParsed,
       presupuesto: presupuesto !== undefined ? Number(presupuesto) : 0,
       departamento: departamento || '',
-      lider_proyecto: lider_proyecto || '',
+      lider_proyecto:
+        lider_proyecto ||
+        (obtenerRolUsuario(req.usuario) === ROLES.LIDER_PROYECTO
+          ? req.usuario?.nombre || ''
+          : ''),
       estado: estadoInicial,
       porcentaje_avance: avanceInicial,
+      ...(idUsuarioAccion ? { id_usuario: idUsuarioAccion } : {}),
     };
 
     if (fechaFinParsed) {
@@ -261,7 +496,7 @@ export const crearProyecto = async (req: AuthRequest, res: Response): Promise<vo
             frecuencia: 'Mensual',
             descripcion: 'Control del presupuesto asignado frente al ejecutado en la iniciativa.',
             meta_valor: 100,
-            valor_actual: 0
+            valor_actual: 0,
           },
           {
             proyecto_id: proyecto.id,
@@ -269,9 +504,9 @@ export const crearProyecto = async (req: AuthRequest, res: Response): Promise<vo
             frecuencia: 'Mensual',
             descripcion: 'Porcentaje de productos o fases completadas según el cronograma.',
             meta_valor: 100,
-            valor_actual: 0
-          }
-        ]
+            valor_actual: 0,
+          },
+        ],
       });
 
       await tx.logs_auditoria.create({
@@ -281,52 +516,78 @@ export const crearProyecto = async (req: AuthRequest, res: Response): Promise<vo
           campo_modificado: 'creacion_proyecto',
           valor_anterior: 'Nueva iniciativa',
           valor_nuevo: `Creación de iniciativa: ${nombre} (${codigo})`,
-          fecha_transaccion: new Date()
-        }
+          fecha_transaccion: new Date(),
+        },
       });
 
       return proyecto;
     });
 
-    res.status(201).json({ 
-      success: true, 
+    res.status(201).json({
+      success: true,
       message: '¡Iniciativa creada exitosamente!',
       data: {
         ...nuevoProyecto,
-        porcentaje_avance: avanceInicial
+        porcentaje_avance: avanceInicial,
       },
-      usuarioRegistrador: req.usuario?.correo || 'Usuario del Sistema'
+      usuarioRegistrador: req.usuario?.correo || 'Usuario del Sistema',
     });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 };
 
-// UPDATE
+// UPDATE (bloqueado para Sponsor = 4 y para Analista PMO = 3 en información general)
 export const updateProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
+  if (!puedeEditarProyectoOcrearKpi(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Analista PMO no puede actualizar información general del proyecto.',
+    });
+    return;
+  }
+
   const id = String(req.params.id);
-  
-  const idUsuarioAccion = req.usuario?.id 
-    ? Number(req.usuario.id) 
-    : (req.usuario?.userId ? Number(req.usuario.userId) : (req.usuario?.sub ? Number(req.usuario.sub) : null));
+  const idUsuarioAccion = obtenerIdUsuario(req.usuario);
 
   try {
-    const { 
-      id: _id, 
-      codigo: _codigo, 
-      creado_en: _creado_en, 
-      actualizado_en: _actualizado_en, 
-      porcentaje_avance: _porcentaje_avance, 
-      solicitante, 
-      fecha_inicio, 
-      fecha_fin, 
-      presupuesto, 
-      costo_real, 
-      puntaje_global, 
+    const proyectoExistente = await prisma.proyecto.findUnique({ where: { id } });
+    if (!proyectoExistente) {
+      res.status(404).json({ success: false, message: 'Proyecto no encontrado.' });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyectoExistente, req.usuario, false))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido: solo puedes editar proyectos asignados a tu perfil.',
+      });
+      return;
+    }
+
+    const {
+      id: _id,
+      codigo: _codigo,
+      creado_en: _creado_en,
+      actualizado_en: _actualizado_en,
+      porcentaje_avance: _porcentaje_avance,
+      solicitante,
+      fecha_inicio,
+      fecha_fin,
+      presupuesto,
+      costo_real,
+      puntaje_global,
       alerta_desviacion_negativa,
       diferencia_presupuesto,
       mensaje_desviacion,
-      // ⚠️ EXTRAER Y OMITIR ID_USUARIO Y RELACIONES DE PRISMA:
       id_usuario,
       usuario,
       Comite,
@@ -338,12 +599,11 @@ export const updateProyecto = async (req: AuthRequest, res: Response): Promise<v
       kpis,
       entregables,
       logs_auditoria,
-      ...rest 
+      ...rest
     } = req.body;
 
     const dataToUpdate: any = { ...rest };
 
-    // Sanitización explícita sobre el objeto final
     delete dataToUpdate.id_usuario;
     delete dataToUpdate.usuario;
     delete dataToUpdate.Comite;
@@ -372,19 +632,22 @@ export const updateProyecto = async (req: AuthRequest, res: Response): Promise<v
     }
     if (costo_real !== undefined && costo_real !== null && costo_real !== '') {
       dataToUpdate.costo_real = Number(costo_real);
-    } 
+    }
 
     const proyectoActualizado = await prisma.$transaction(async (tx) => {
-      const proyectoAnterior = await tx.proyecto.findUnique({
-        where: { id },
-      });
+      const proyectoAnterior = proyectoExistente;
 
-      const estadoActualProyecto = dataToUpdate.estado || proyectoAnterior?.estado || 'En_Proceso';
+      const estadoActualProyecto =
+        dataToUpdate.estado || proyectoAnterior?.estado || 'En_Proceso';
       const fInicio = dataToUpdate.fecha_inicio || proyectoAnterior?.fecha_inicio;
       const fFin = dataToUpdate.fecha_fin || proyectoAnterior?.fecha_fin;
-      
-      const nuevoPorcentajeCalculado = calcularAvanceAutomatico(fInicio, fFin, estadoActualProyecto);
-      
+
+      const nuevoPorcentajeCalculado = calcularAvanceAutomatico(
+        fInicio,
+        fFin,
+        estadoActualProyecto
+      );
+
       dataToUpdate.estado = estadoActualProyecto;
       dataToUpdate.porcentaje_avance = nuevoPorcentajeCalculado;
 
@@ -402,7 +665,7 @@ export const updateProyecto = async (req: AuthRequest, res: Response): Promise<v
         { key: 'estado', label: 'Estado' },
         { key: 'porcentaje_avance', label: 'Porcentaje de Avance' },
         { key: 'fecha_inicio', label: 'Fecha de Inicio' },
-        { key: 'fecha_fin', label: 'Fecha de Fin' }
+        { key: 'fecha_fin', label: 'Fecha de Fin' },
       ];
 
       for (const campo of camposAulitar) {
@@ -420,8 +683,14 @@ export const updateProyecto = async (req: AuthRequest, res: Response): Promise<v
               id_usuario_accion: idUsuarioAccion,
               id_proyecto: id,
               campo_modificado: campo.key,
-              valor_anterior: valorAnterior !== null && valorAnterior !== undefined ? String(valorAnterior) : 'Sin Asignar',
-              valor_nuevo: valorNuevo !== null && valorNuevo !== undefined ? String(valorNuevo) : 'Sin Asignar',
+              valor_anterior:
+                valorAnterior !== null && valorAnterior !== undefined
+                  ? String(valorAnterior)
+                  : 'Sin Asignar',
+              valor_nuevo:
+                valorNuevo !== null && valorNuevo !== undefined
+                  ? String(valorNuevo)
+                  : 'Sin Asignar',
               fecha_transaccion: new Date(),
             },
           });
@@ -434,24 +703,40 @@ export const updateProyecto = async (req: AuthRequest, res: Response): Promise<v
     const presActual = Number(proyectoActualizado.presupuesto || 0);
     const costoActual = Number(proyectoActualizado.costo_real || 0);
 
-    res.status(200).json({ 
-      success: true, 
+    res.status(200).json({
+      success: true,
       data: {
         ...proyectoActualizado,
-        porcentaje_avance: calcularAvanceAutomatico(proyectoActualizado.fecha_inicio, proyectoActualizado.fecha_fin, proyectoActualizado.estado),
+        porcentaje_avance: calcularAvanceAutomatico(
+          proyectoActualizado.fecha_inicio,
+          proyectoActualizado.fecha_fin,
+          proyectoActualizado.estado
+        ),
         alerta_desviacion_negativa: costoActual > presActual,
-        diferencia_presupuesto: presActual - costoActual
-      } 
+        diferencia_presupuesto: presActual - costoActual,
+      },
     });
   } catch (error: any) {
     console.error('❌ Error detallado al actualizar proyecto en Prisma:', error);
-    res.status(500).json({ success: false, message: 'Error al actualizar el proyecto.', error: error.message });
+    res.status(500).json({
+      success: false,
+      message: 'Error al actualizar el proyecto.',
+      error: error.message,
+    });
   }
 };
 
-// DELETE
+// DELETE (solo Administrador = 1)
 export const deleteProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
+  if (obtenerRolUsuario(req.usuario) !== ROLES.ADMIN) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: solo el Administrador puede eliminar proyectos.',
+    });
+    return;
+  }
+
   try {
     await prisma.proyecto.delete({ where: { id } });
     res.status(200).json({ success: true, message: 'Proyecto eliminado.' });
@@ -460,14 +745,27 @@ export const deleteProyecto = async (req: AuthRequest, res: Response): Promise<v
   }
 };
 
-// ACTUALIZAR ESTADO DE INICIATIVA / PROYECTO
+// ACTUALIZAR ESTADO DE INICIATIVA / PROYECTO (bloqueado para Sponsor = 4 y Analista PMO = 3)
 export const actualizarEstadoIniciativa = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
+  if (!puedeEditarProyectoOcrearKpi(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Analista PMO no puede modificar el estado de la iniciativa.',
+    });
+    return;
+  }
+
   const id = String(req.params.id);
   const nuevoEstado = req.body.nuevoEstado || req.body.estado;
-
-  const idUsuarioAccion = req.usuario?.id 
-    ? Number(req.usuario.id) 
-    : (req.usuario?.userId ? Number(req.usuario.userId) : (req.usuario?.sub ? Number(req.usuario.sub) : null));
+  const idUsuarioAccion = obtenerIdUsuario(req.usuario);
 
   try {
     if (!nuevoEstado) {
@@ -477,19 +775,34 @@ export const actualizarEstadoIniciativa = async (req: AuthRequest, res: Response
 
     const proyectoExistente = await prisma.proyecto.findUnique({ where: { id } });
     if (!proyectoExistente) {
-      res.status(404).json({ success: false, message: 'El proyecto no existe en la base de datos.' });
+      res.status(404).json({
+        success: false,
+        message: 'El proyecto no existe en la base de datos.',
+      });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyectoExistente, req.usuario, false))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido: este proyecto no está asignado a tu perfil.',
+      });
       return;
     }
 
     const estadoAnterior = proyectoExistente.estado;
-    const nuevoAvance = calcularAvanceAutomatico(proyectoExistente.fecha_inicio, proyectoExistente.fecha_fin, nuevoEstado);
+    const nuevoAvance = calcularAvanceAutomatico(
+      proyectoExistente.fecha_inicio,
+      proyectoExistente.fecha_fin,
+      nuevoEstado
+    );
 
     const proyectoActualizado = await prisma.proyecto.update({
       where: { id },
-      data: { 
+      data: {
         estado: nuevoEstado,
-        porcentaje_avance: nuevoAvance 
-      }
+        porcentaje_avance: nuevoAvance,
+      },
     });
 
     try {
@@ -500,8 +813,8 @@ export const actualizarEstadoIniciativa = async (req: AuthRequest, res: Response
           campo_modificado: 'estado',
           valor_anterior: estadoAnterior,
           valor_nuevo: nuevoEstado,
-          fecha_transaccion: new Date()
-        }
+          fecha_transaccion: new Date(),
+        },
       });
     } catch (auditError) {
       console.error('❌ ERROR AL GUARDAR AUDITORÍA:', auditError);
@@ -516,62 +829,103 @@ export const actualizarEstadoIniciativa = async (req: AuthRequest, res: Response
       data: {
         ...proyectoActualizado,
         porcentaje_avance: nuevoAvance,
-        alerta_desviacion_negativa: costoActual > presActual
-      }
+        alerta_desviacion_negativa: costoActual > presActual,
+      },
     });
   } catch (error: any) {
     if (!res.headersSent) {
-      res.status(500).json({ 
-        success: false, 
-        message: 'Error interno al actualizar estado', 
-        error: error.message || error 
+      res.status(500).json({
+        success: false,
+        message: 'Error interno al actualizar estado',
+        error: error.message || error,
       });
     }
   }
 };
 
-// OBTENER LOGS DE AUDITORÍA UNIFICADOS CON DATOS DEL PROYECTO
-export const getLogsAuditoria = async (_req: AuthRequest, res: Response): Promise<void> => {
+// OBTENER LOGS DE AUDITORÍA UNIFICADOS CON DATOS DEL PROYECTO (solo Administrador = 1)
+export const getLogsAuditoria = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (obtenerRolUsuario(req.usuario) !== ROLES.ADMIN) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido a los registros de auditoría.',
+    });
+    return;
+  }
+
   try {
     const logs = await prisma.logs_auditoria.findMany({
       include: {
         usuarios: { select: { correo: true } },
       },
-      orderBy: { fecha_transaccion: 'desc' }
+      orderBy: { fecha_transaccion: 'desc' },
     });
 
     const proyectos = await prisma.proyecto.findMany({
-      select: { id: true, codigo: true, nombre: true }
+      select: { id: true, codigo: true, nombre: true },
     });
 
-    const logsConProyecto = logs.map(log => {
-      const proyectoEncontrado = proyectos.find(p => p.id === log.id_proyecto);
+    const logsConProyecto = logs.map((log) => {
+      const proyectoEncontrado = proyectos.find((p) => p.id === log.id_proyecto);
       return {
         ...log,
-        proyecto: proyectoEncontrado ? { codigo: proyectoEncontrado.codigo, nombre: proyectoEncontrado.nombre } : null,
-        proyecto_info: proyectoEncontrado ? `${proyectoEncontrado.codigo} - ${proyectoEncontrado.nombre}` : 'GLOBAL'
+        proyecto: proyectoEncontrado
+          ? { codigo: proyectoEncontrado.codigo, nombre: proyectoEncontrado.nombre }
+          : null,
+        proyecto_info: proyectoEncontrado
+          ? `${proyectoEncontrado.codigo} - ${proyectoEncontrado.nombre}`
+          : 'GLOBAL',
       };
     });
 
     res.json({
       success: true,
-      data: logsConProyecto
+      data: logsConProyecto,
     });
   } catch (error) {
-    console.error("Error al obtener auditoría:", error);
-    res.status(500).json({ success: false, message: 'Error al obtener los registros de auditoría.' });
+    console.error('Error al obtener auditoría:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error al obtener los registros de auditoría.',
+    });
   }
 };
 
-// AGREGAR REGISTRO DE BITÁCORA Y AUDITORÍA
+// AGREGAR REGISTRO DE BITÁCORA Y AUDITORÍA (bloqueado para Sponsor = 4)
 export const agregarSeguimiento = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
   const idProyecto = String(req.params.id);
-  const idUsuarioAccion = req.usuario?.id 
-    ? Number(req.usuario.id) 
-    : (req.usuario?.userId ? Number(req.usuario.userId) : (req.usuario?.sub ? Number(req.usuario.sub) : null));
+  const idUsuarioAccion = obtenerIdUsuario(req.usuario);
 
   try {
-    const { fecha_seguimiento, detalle_seguimiento, proximo_seguimiento, temas_pendientes, responsable_pendientes } = req.body;
+    const proyecto = await prisma.proyecto.findUnique({ where: { id: idProyecto } });
+    if (!proyecto) {
+      res.status(404).json({ success: false, message: 'Proyecto no encontrado.' });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyecto, req.usuario, false))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido: no puedes registrar bitácora en este proyecto.',
+      });
+      return;
+    }
+
+    const {
+      fecha_seguimiento,
+      detalle_seguimiento,
+      proximo_seguimiento,
+      temas_pendientes,
+      responsable_pendientes,
+    } = req.body;
 
     const resultado = await prisma.$transaction(async (tx) => {
       const nuevoSeguimiento = await (tx as any).bitacora_seguimiento.create({
@@ -582,8 +936,8 @@ export const agregarSeguimiento = async (req: AuthRequest, res: Response): Promi
           proximo_seguimiento,
           temas_pendientes,
           responsable_pendientes,
-          creado_por: idUsuarioAccion
-        }
+          creado_por: idUsuarioAccion,
+        },
       });
 
       await tx.logs_auditoria.create({
@@ -593,8 +947,8 @@ export const agregarSeguimiento = async (req: AuthRequest, res: Response): Promi
           campo_modificado: 'nuevo_seguimiento_bitacora',
           valor_anterior: 'Sin registro previo',
           valor_nuevo: `Seguimiento añadido: ${(detalle_seguimiento || '').substring(0, 100)}`,
-          fecha_transaccion: new Date()
-        }
+          fecha_transaccion: new Date(),
+        },
       });
 
       return nuevoSeguimiento;
@@ -603,59 +957,101 @@ export const agregarSeguimiento = async (req: AuthRequest, res: Response): Promi
     res.status(201).json({ success: true, data: resultado });
   } catch (error: any) {
     console.error('❌ Error al agregar seguimiento:', error);
-    res.status(500).json({ success: false, message: 'Error al agregar seguimiento', error: error.message });
+    res.status(500).json({
+      success: false,
+      message: 'Error al agregar seguimiento',
+      error: error.message,
+    });
   }
 };
 
-// OBTENER LA BITÁCORA DE UN PROYECTO
-export const getBitacoraProyecto = async (req: Request, res: Response): Promise<void> => {
+// OBTENER LA BITÁCORA DE UN PROYECTO (lectura permitida para Sponsor = 4)
+export const getBitacoraProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   const idProyecto = String(req.params.id);
   try {
-    const bitacora = await (prisma as any).bitacora_seguimiento.findMany({
-      where: { proyecto_id: idProyecto },
-      orderBy: { fecha_seguimiento: 'desc' }
-    });
-    res.status(200).json({ success: true, data: bitacora });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: 'Error al obtener bitácora', error: error.message });
-  }
-};
-
-// ACTUALIZAR CALIFICACIÓN MULTICRITERIO
-export const actualizarEvaluacionMulticriterio = async (req: AuthRequest, res: Response): Promise<void> => {
-  const id = String(req.params.id);
-  
-  const idUsuarioAccion = req.usuario?.id 
-    ? Number(req.usuario.id) 
-    : (req.usuario?.userId ? Number(req.usuario.userId) : (req.usuario?.sub ? Number(req.usuario.sub) : null));
-
-  try {
-    const { beneficio, costo, riesgo, alineacion } = req.body;
-
-    if (
-      beneficio === undefined || 
-      costo === undefined || 
-      riesgo === undefined || 
-      alineacion === undefined
-    ) {
-      res.status(400).json({ success: false, message: 'Todos los criterios son obligatorios.' });
+    const proyecto = await prisma.proyecto.findUnique({ where: { id: idProyecto } });
+    if (!proyecto) {
+      res.status(404).json({ success: false, message: 'Proyecto no encontrado.' });
       return;
     }
 
-    const scoreCalculado = 
-      (Number(beneficio) * 0.30) + 
-      (Number(costo) * 0.25) + 
-      (Number(riesgo) * 0.20) + 
-      (Number(alineacion) * 0.25);
+    if (!(await puedeAccederProyecto(proyecto, req.usuario, true))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido a la bitácora de este proyecto.',
+      });
+      return;
+    }
+
+    const bitacora = await (prisma as any).bitacora_seguimiento.findMany({
+      where: { proyecto_id: idProyecto },
+      orderBy: { fecha_seguimiento: 'desc' },
+    });
+    res.status(200).json({ success: true, data: bitacora });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      message: 'Error al obtener bitácora',
+      error: error.message,
+    });
+  }
+};
+
+// ACTUALIZAR CALIFICACIÓN MULTICRITERIO (bloqueado para Sponsor = 4; permitido a Admin, Líder y Analista PMO)
+export const actualizarEvaluacionMulticriterio = async (
+  req: AuthRequest,
+  res: Response
+): Promise<void> => {
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
+  const id = String(req.params.id);
+  const idUsuarioAccion = obtenerIdUsuario(req.usuario);
+
+  try {
+    const proyectoExistente = await prisma.proyecto.findUnique({ where: { id } });
+    if (!proyectoExistente) {
+      res.status(404).json({ success: false, message: 'Proyecto no encontrado.' });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyectoExistente, req.usuario, false))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido: no puedes evaluar este proyecto.',
+      });
+      return;
+    }
+
+    const { beneficio, costo, riesgo, alineacion } = req.body;
+
+    if (
+      beneficio === undefined ||
+      costo === undefined ||
+      riesgo === undefined ||
+      alineacion === undefined
+    ) {
+      res.status(400).json({
+        success: false,
+        message: 'Todos los criterios son obligatorios.',
+      });
+      return;
+    }
+
+    const scoreCalculado =
+      Number(beneficio) * 0.3 +
+      Number(costo) * 0.25 +
+      Number(riesgo) * 0.2 +
+      Number(alineacion) * 0.25;
 
     const puntaje_global = Number(scoreCalculado.toFixed(2));
 
     const proyectoActualizado = await prisma.$transaction(async (tx) => {
-      const proyectoAnterior = await tx.proyecto.findUnique({
-        where: { id },
-        select: { puntaje_global: true }
-      });
-
       const proyecto = await tx.proyecto.update({
         where: { id },
         data: {
@@ -672,7 +1068,7 @@ export const actualizarEvaluacionMulticriterio = async (req: AuthRequest, res: R
           id_usuario_accion: idUsuarioAccion,
           id_proyecto: id,
           campo_modificado: 'calificacion_multicriterio',
-          valor_anterior: `Evaluación previa: ${proyectoAnterior?.puntaje_global ?? 'Ninguna'}`,
+          valor_anterior: `Evaluación previa: ${proyectoExistente?.puntaje_global ?? 'Ninguna'}`,
           valor_nuevo: `Puntaje: ${puntaje_global}/10 (B:${beneficio}, C:${costo}, R:${riesgo}, A:${alineacion})`,
           fecha_transaccion: new Date(),
         },
@@ -686,12 +1082,20 @@ export const actualizarEvaluacionMulticriterio = async (req: AuthRequest, res: R
       message: 'Calificación multicriterio actualizada exitosamente',
       data: {
         ...proyectoActualizado,
-        porcentaje_avance: calcularAvanceAutomatico(proyectoActualizado.fecha_inicio, proyectoActualizado.fecha_fin, proyectoActualizado.estado)
+        porcentaje_avance: calcularAvanceAutomatico(
+          proyectoActualizado.fecha_inicio,
+          proyectoActualizado.fecha_fin,
+          proyectoActualizado.estado
+        ),
       },
     });
   } catch (error: any) {
     console.error('❌ Error al actualizar calificación multicriterio:', error);
-    res.status(500).json({ success: false, message: 'Error al actualizar la evaluación.', error: error.message });
+    res.status(500).json({
+      success: false,
+      message: 'Error al actualizar la evaluación.',
+      error: error.message,
+    });
   }
 };
 
@@ -699,10 +1103,24 @@ export const actualizarEvaluacionMulticriterio = async (req: AuthRequest, res: R
 // 📊 GESTIÓN DE KPIS Y AUDITORÍA INTEGRADA
 // ==========================================
 
-// 🟢 GET: Obtener todos los KPIs de un proyecto específico
-export const getKpisByProyecto = async (req: Request, res: Response): Promise<void> => {
+// 🟢 GET: Obtener todos los KPIs de un proyecto específico (lectura permitida para Sponsor = 4)
+export const getKpisByProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const proyectoId = String(req.params.id);
+    const proyecto = await prisma.proyecto.findUnique({ where: { id: proyectoId } });
+
+    if (!proyecto) {
+      res.status(404).json({ success: false, message: 'Proyecto no encontrado.' });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyecto, req.usuario, true))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido a los KPIs de este proyecto.',
+      });
+      return;
+    }
 
     const kpis = await prisma.kpi.findMany({
       where: { proyecto_id: proyectoId },
@@ -712,23 +1130,60 @@ export const getKpisByProyecto = async (req: Request, res: Response): Promise<vo
 
     res.json({ success: true, data: kpis });
   } catch (error: any) {
-    console.error("❌ Error al obtener KPIs:", error);
-    res.status(500).json({ success: false, message: 'Error interno al obtener los KPIs.', error: error.message });
+    console.error('❌ Error al obtener KPIs:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error interno al obtener los KPIs.',
+      error: error.message,
+    });
   }
 };
 
-// 🟢 POST: Crear un nuevo KPI para una iniciativa con auditoría
+// 🟢 POST: Crear un nuevo KPI para una iniciativa con auditoría (bloqueado para Sponsor = 4 y Analista PMO = 3)
 export const crearKpi = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
+  if (!puedeEditarProyectoOcrearKpi(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Analista PMO no puede crear KPIs.',
+    });
+    return;
+  }
+
   try {
     const proyectoId = String(req.params.id);
-    const { nombre_kpi, descripcion, meta_valor, valor_actual, unidad_medida, frecuencia } = req.body;
-    
-    const idUsuarioAccion = req.usuario?.id 
-      ? Number(req.usuario.id) 
-      : (req.usuario?.userId ? Number(req.usuario.userId) : (req.usuario?.sub ? Number(req.usuario.sub) : null));
+    const proyecto = await prisma.proyecto.findUnique({ where: { id: proyectoId } });
+
+    if (!proyecto) {
+      res.status(404).json({ success: false, message: 'Proyecto no encontrado.' });
+      return;
+    }
+
+    if (!(await puedeAccederProyecto(proyecto, req.usuario, false))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido para crear KPIs en este proyecto.',
+      });
+      return;
+    }
+
+    const { nombre_kpi, descripcion, meta_valor, valor_actual, unidad_medida, frecuencia } =
+      req.body;
+
+    const idUsuarioAccion = obtenerIdUsuario(req.usuario);
 
     if (!proyectoId || !nombre_kpi || meta_valor === undefined) {
-      res.status(400).json({ success: false, message: 'El proyecto, el nombre del KPI y la meta son obligatorios.' });
+      res.status(400).json({
+        success: false,
+        message: 'El proyecto, el nombre del KPI y la meta son obligatorios.',
+      });
       return;
     }
 
@@ -752,24 +1207,40 @@ export const crearKpi = async (req: AuthRequest, res: Response): Promise<void> =
           campo_modificado: 'crear_kpi',
           valor_anterior: 'No existía',
           valor_nuevo: `KPI creado: ${nombre_kpi} (Meta: ${meta_valor} ${unidad_medida || '%'})`,
-          fecha_transaccion: new Date()
-        }
+          fecha_transaccion: new Date(),
+        },
       });
 
       return nuevoKpi;
     });
 
-    res.status(201).json({ success: true, message: 'KPI creado exitosamente', data: resultado });
+    res.status(201).json({
+      success: true,
+      message: 'KPI creado exitosamente',
+      data: resultado,
+    });
   } catch (error: any) {
-    console.error("❌ Error al crear KPI:", error);
-    res.status(500).json({ success: false, message: 'Error al registrar el KPI.', error: error.message });
+    console.error('❌ Error al crear KPI:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error al registrar el KPI.',
+      error: error.message,
+    });
   }
 };
 
-// 🟢 PUT: Actualizar el valor actual de un KPI y registrar su historial
-export const actualizarValorKpi = async (req: Request, res: Response): Promise<void> => {
+// 🟢 PUT: Actualizar el valor actual de un KPI y registrar su historial (bloqueado para Sponsor = 4)
+export const actualizarValorKpi = async (req: AuthRequest, res: Response): Promise<void> => {
+  if (esRolSoloLectura(req.usuario)) {
+    res.status(403).json({
+      success: false,
+      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+    });
+    return;
+  }
+
   try {
-    const { id } = req.params; // ID del KPI
+    const { id } = req.params;
     const { valor_nuevo, usuario_id } = req.body;
 
     if (valor_nuevo === undefined) {
@@ -778,24 +1249,49 @@ export const actualizarValorKpi = async (req: Request, res: Response): Promise<v
     }
 
     const kpiIdNum = Number(id);
+    const kpiExistente = await prisma.kpi.findUnique({ where: { id: kpiIdNum } });
+    if (!kpiExistente) {
+      res.status(404).json({ success: false, message: 'KPI no encontrado.' });
+      return;
+    }
+
+    const proyecto = await prisma.proyecto.findUnique({
+      where: { id: kpiExistente.proyecto_id },
+    });
+    if (!proyecto || !(await puedeAccederProyecto(proyecto, req.usuario, false))) {
+      res.status(403).json({
+        success: false,
+        message: 'Acceso prohibido para actualizar KPIs de este proyecto.',
+      });
+      return;
+    }
 
     const kpiActualizado = await prisma.kpi.update({
       where: { id: kpiIdNum },
       data: { valor_actual: Number(valor_nuevo) },
     });
 
+    const idUsuarioRegistro = obtenerIdUsuario(req.usuario) ?? (usuario_id ? Number(usuario_id) : null);
+
     await prisma.historialKpi.create({
       data: {
         kpi_id: kpiIdNum,
         valor_registrado: Number(valor_nuevo),
-        usuario_id: usuario_id ? Number(usuario_id) : null,
+        usuario_id: idUsuarioRegistro,
       },
     });
 
-    res.json({ success: true, message: 'Medición de KPI actualizada con éxito', data: kpiActualizado });
+    res.json({
+      success: true,
+      message: 'Medición de KPI actualizada con éxito',
+      data: kpiActualizado,
+    });
   } catch (error: any) {
-    console.error("❌ Error al actualizar KPI:", error);
-    res.status(500).json({ success: false, message: 'Error al actualizar el KPI.', error: error.message });
+    console.error('❌ Error al actualizar KPI:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error al actualizar el KPI.',
+      error: error.message,
+    });
   }
 };
-

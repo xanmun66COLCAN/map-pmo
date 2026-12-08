@@ -167,12 +167,30 @@ const Dashboard = () => {
 
       setError('');
     } catch (err) {
-      const mensaje = err.response?.data?.message || err.response?.data?.error || err.message;
-      setError(mensaje || 'Error al conectar con el servidor.');
+      const status = err.response?.status;
+      const mensaje =
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        err.message ||
+        'Error al conectar con el servidor.';
 
-      if (err.response?.status === 401 || err.response?.status === 403 || mensaje?.includes("Token")) {
-        localStorage.clear();
-        navigate('/');
+      const esErrorDeToken =
+        status === 401 ||
+        /token inválido|token expirado|no autorizado|se requiere un token/i.test(mensaje);
+
+      if (esErrorDeToken) {
+        setError('Tu sesión expiró o el token no es válido. Redirigiendo al inicio de sesión...');
+        localStorage.removeItem('token');
+        localStorage.removeItem('usuario');
+        localStorage.removeItem('user_role');
+        navigate('/', { replace: true });
+        return;
+      }
+
+      if (status === 403) {
+        setError(`Acceso denegado (403): ${mensaje}`);
+      } else {
+        setError(mensaje);
       }
     } finally {
       setLoading(false);

@@ -11,50 +11,50 @@ import {
   actualizarEvaluacionMulticriterio,
   agregarSeguimiento,     
   getBitacoraProyecto,
-  // 👈 1. Importa los controladores de KPIs que creamos antes
   getKpisByProyecto,
   crearKpi,
   actualizarValorKpi
 } from '../controllers/proyecto.controller'; 
-import verificarToken from '../middlewares/auth.middleware';
+import verificarToken, { verificarRol } from '../middlewares/auth.middleware';
 
 const router = Router();
 
 // 🔒 Todas las rutas de proyectos requieren token JWT
 router.use(verificarToken);
 
-// 1. Dashboard (debe ir antes de /:id)
-router.get('/dashboard', getProyectosDashboard);
+// 1. Dashboard (Admin 1, Líder 2, Analista PMO 3 y Sponsor 4)
+router.get('/dashboard', verificarRol([1, 2, 3, 4]), getProyectosDashboard);
 
-// 2. Ruta para la auditoría (debe ir antes de /:id para evitar conflictos)
-router.get('/auditoria/logs', getLogsAuditoria);
+// 2. Ruta para la auditoría (solo Admin 1)
+router.get('/auditoria/logs', verificarRol([1]), getLogsAuditoria);
 
-// 3. Listar todos los proyectos
-router.get('/', getProyectos);
+// 3. Listar proyectos (Admin 1, Líder 2, Analista PMO 3 y Sponsor 4)
+router.get('/', verificarRol([1, 2, 3, 4]), getProyectos);
 
-// 4. Crear proyecto
-router.post('/', crearProyecto);
+// 4. Crear proyecto (Admin 1, Líder 2 y Analista PMO 3)
+router.post('/', verificarRol([1, 2, 3]), crearProyecto);
 
 // 5. Rutas específicas con subniveles (van ANTES de /:id)
-router.patch('/:id/estado', actualizarEstadoIniciativa);
-router.put('/:id/evaluacion', actualizarEvaluacionMulticriterio);
+// Estado y edición general: solo Admin (1) y Líder (2)
+router.patch('/:id/estado', verificarRol([1, 2]), actualizarEstadoIniciativa);
+router.put('/:id/evaluacion', verificarRol([1, 2, 3]), actualizarEvaluacionMulticriterio);
 
 // 📌 Rutas de Bitácora de Seguimiento Ejecutivo
-router.get('/:id/bitacora', getBitacoraProyecto);     
-router.post('/:id/bitacora', agregarSeguimiento);    
+router.get('/:id/bitacora', verificarRol([1, 2, 3, 4]), getBitacoraProyecto);     
+router.post('/:id/bitacora', verificarRol([1, 2, 3]), agregarSeguimiento);    
 
-// 📌 2. AÑADE AQUÍ LAS RUTAS DE KPIS PARA QUE COINCIDAN CON EL FRONTEND
-router.get('/:id/kpis', getKpisByProyecto);          // Listar KPIs del proyecto
-router.post('/:id/kpis', crearKpi);                  // Crear KPI con auditoría automática
-router.put('/kpis/:id', actualizarValorKpi);         // Actualizar medición del KPI
+// 📌 Rutas de KPIs
+router.get('/:id/kpis', verificarRol([1, 2, 3, 4]), getKpisByProyecto);
+router.post('/:id/kpis', verificarRol([1, 2]), crearKpi);
+router.put('/kpis/:id', verificarRol([1, 2, 3]), actualizarValorKpi);
 
-// 6. Obtener proyecto específico por ID
-router.get('/:id', getProyectoById);
+// 6. Obtener proyecto específico por ID (Admin 1, Líder 2, Analista PMO 3 y Sponsor 4)
+router.get('/:id', verificarRol([1, 2, 3, 4]), getProyectoById);
 
-// 7. Actualizar proyecto completo por ID
-router.put('/:id', updateProyecto);
+// 7. Actualizar proyecto completo por ID (solo Admin 1 y Líder 2)
+router.put('/:id', verificarRol([1, 2]), updateProyecto);
 
-// 8. Eliminar proyecto por ID
-router.delete('/:id', deleteProyecto);
+// 8. Eliminar proyecto por ID (solo Admin 1)
+router.delete('/:id', verificarRol([1]), deleteProyecto);
 
 export default router;

@@ -5,7 +5,8 @@ import api from "../api/axiosInstance.js";
 import SeccionKpis from "../components/SeccionKpis.jsx";
 import EvaluacionMulticriterio from "../components/EvaluacionMulticriterio.jsx";
 import ReporteEjecutivoModal from "../components/ReporteEjecutivoModal.jsx";
-import GestionRecursos from '../components/GestionRecursos';
+import GestionRecursos from "../components/GestionRecursos";
+import { obtenerPermisosPorRol } from "../utils/permissions";
 
 const DetalleProyecto = () => {
     const { id } = useParams();
@@ -19,7 +20,7 @@ const DetalleProyecto = () => {
     const [showDebug, setShowDebug] = useState(false);
     const [comiteSeleccionado, setComiteSeleccionado] = useState(null);
     const [mostrarModalEditar, setMostrarModalEditar] = useState(false);
-    const [nuevaFechaHora, setNuevaFechaHora] = useState('');
+    const [nuevaFechaHora, setNuevaFechaHora] = useState("");
 
     // Estado controlado para el Reporte Ejecutivo (Inicia en false)
     const [mostrarModalReporte, setMostrarModalReporte] = useState(false);
@@ -27,10 +28,10 @@ const DetalleProyecto = () => {
     const [comites, setComites] = useState([]);
     const [mostrarModalComite, setMostrarModalComite] = useState(false);
     const [nuevoComiteState, setNuevoComiteState] = useState({
-        titulo: '',
-        tipo: 'Seguimiento',
-        fechaHora: '',
-        descripcion: ''
+        titulo: "",
+        tipo: "Seguimiento",
+        fechaHora: "",
+        descripcion: ""
     });
 
     // Estados para la Bitácora de Seguimiento Ejecutivo
@@ -46,8 +47,12 @@ const DetalleProyecto = () => {
     const [guardandoBitacora, setGuardandoBitacora] = useState(false);
 
     const usuarioLogueado = JSON.parse(localStorage.getItem("usuario")) || {};
-    const rolUsuario = String(usuarioLogueado.rol || usuarioLogueado.tipo_rol || "").toLowerCase().trim();
-    const idRol = Number(usuarioLogueado.id_rol || usuarioLogueado.rol_id);
+    const rolRaw =
+        usuarioLogueado.rol ??
+        usuarioLogueado.tipo_rol ??
+        usuarioLogueado.id_rol ??
+        usuarioLogueado.rol_id;
+    const permisos = obtenerPermisosPorRol(rolRaw);
     const idUsuarioReal = usuarioLogueado.id || usuarioLogueado.id_usuario || usuarioLogueado.usuario_id;
 
     const handleActualizarComite = async (e) => {
@@ -57,7 +62,7 @@ const DetalleProyecto = () => {
         try {
             const res = await api.put(`/comites/${comiteSeleccionado.id}`, {
                 fechaHora: nuevaFechaHora,
-                motivo: 'Reprogramación por causa mayor',
+                motivo: "Reprogramación por causa mayor",
                 id_usuario: idUsuarioReal, // 👈 Enviado para registro en la auditoría
                 usuario_id: idUsuarioReal
             });
@@ -67,29 +72,24 @@ const DetalleProyecto = () => {
                 setComites(prev => prev.map(c => c.id === comiteSeleccionado.id ? res.data.data : c));
                 setMostrarModalEditar(false);
                 setComiteSeleccionado(null);
-                alert('¡Comité reprogramado con éxito! Se han actualizado las notificaciones.');
+                alert("¡Comité reprogramado con éxito! Se han actualizado las notificaciones.");
             }
         } catch (err) {
-            console.error('Error al actualizar comité:', err);
-            alert('Hubo un error al intentar reprogramar el comité.');
+            console.error("Error al actualizar comité:", err);
+            alert("Hubo un error al intentar reprogramar el comité.");
         }
     };
 
-    const esAdminOLider = 
-        idRol === 1 || 
-        idRol === 2 || 
-        rolUsuario.includes("admin") || 
-        rolUsuario.includes("lider") || 
-        rolUsuario.includes("líder");
+    const esAdminOLider = permisos.puedeEditarProyecto;
 
     // Estados para el formulario de nuevo KPI
     const [mostrarFormKpi, setMostrarFormKpi] = useState(false);
     const [nuevoKpi, setNuevoKpi] = useState({
-        nombre: '',
-        valor_objetivo: '',
-        valor_actual: '',
-        unidad: '%',
-        descripcion: ''
+        nombre: "",
+        valor_objetivo: "",
+        valor_actual: "",
+        unidad: "%",
+        descripcion: ""
     });
     const [guardandoKpi, setGuardandoKpi] = useState(false);
 
@@ -100,7 +100,7 @@ const DetalleProyecto = () => {
                 ...kpiActualizado,
                 id_usuario: idUsuarioReal
             });
-            alert('✅ ¡KPI actualizado exitosamente y registrado en la bitácora de auditoría!');
+            alert("✅ ¡KPI actualizado exitosamente y registrado en la bitácora de auditoría!");
             window.location.reload();
         } catch (err) {
             const mensaje = err.response?.data?.message || err.response?.data?.error || err.message;
@@ -109,13 +109,13 @@ const DetalleProyecto = () => {
     };
 
     const handleBorrarKpi = async (kpiId) => {
-        if (!window.confirm('¿Estás seguro de que deseas eliminar este KPI? Esta acción quedará registrada en el log de auditoría.')) {
+        if (!window.confirm("¿Estás seguro de que deseas eliminar este KPI? Esta acción quedará registrada en el log de auditoría.")) {
             return;
         }
 
         try {
             await api.delete(`/proyectos/${id}/kpis/${kpiId}`);
-            alert('🗑️ ¡KPI eliminado correctamente!');
+            alert("🗑️ ¡KPI eliminado correctamente!");
             window.location.reload();
         } catch (err) {
             const mensaje = err.response?.data?.message || err.response?.data?.error || err.message;
@@ -126,7 +126,7 @@ const DetalleProyecto = () => {
     const handleCrearKpi = async (e) => {
         e.preventDefault();
         if (!nuevoKpi.nombre || !nuevoKpi.valor_objetivo) {
-            alert('El nombre del KPI y el valor objetivo son obligatorios.');
+            alert("El nombre del KPI y el valor objetivo son obligatorios.");
             return;
         }
 
@@ -136,16 +136,16 @@ const DetalleProyecto = () => {
                 nombre_kpi: nuevoKpi.nombre,
                 meta_valor: Number(nuevoKpi.valor_objetivo),
                 valor_actual: Number(nuevoKpi.valor_actual || 0),
-                unidad_medida: nuevoKpi.unidad || '%',
-                descripcion: nuevoKpi.descripcion || '',
+                unidad_medida: nuevoKpi.unidad || "%",
+                descripcion: nuevoKpi.descripcion || "",
                 id_usuario: idUsuarioReal
             });
 
-            alert('✅ ¡KPI creado exitosamente!');
+            alert("✅ ¡KPI creado exitosamente!");
             setMostrarFormKpi(false);
-            setNuevoKpi({ nombre: '', valor_objetivo: '', valor_actual: '', unidad: '%' });
-            
-            window.location.reload(); 
+            setNuevoKpi({ nombre: "", valor_objetivo: "", valor_actual: "", unidad: "%" });
+
+            window.location.reload();
         } catch (err) {
             const mensaje = err.response?.data?.message || err.response?.data?.error || err.message;
             alert(`Error al crear el KPI: ${mensaje}`);
@@ -167,15 +167,15 @@ const DetalleProyecto = () => {
                 ]);
 
                 if (!active) return;
-                
+
                 const datosProyecto = resProyecto.data?.data || resProyecto.data;
                 const datosBitacora = resBitacora.data?.data || resBitacora.data || [];
-                
+
                 // Fallback resiliente para recuperar comités:
                 // 1. Revisa resComites
                 // 2. Revisa datosProyecto.comites (minúscula)
                 // 3. Revisa datosProyecto.Comite (mayúscula original)
-                const datosComites = 
+                const datosComites =
                     (resComites.data?.data || resComites.data || []).length > 0
                         ? (resComites.data?.data || resComites.data)
                         : (datosProyecto.comites || datosProyecto.Comite || []);
@@ -217,7 +217,7 @@ const DetalleProyecto = () => {
             });
             const responseData = response.data;
             const datosActualizados = responseData?.data || responseData;
-            
+
             setProyecto(datosActualizados);
             setFormData(datosActualizados);
             setIsEditing(false);
@@ -295,27 +295,28 @@ const DetalleProyecto = () => {
                     </button>
 
                     {/* Cabecera con Título, ID y Botones de Acción Global */}
-                    
                     <div className="flex flex-wrap items-center justify-between gap-4 mb-6 border-b border-slate-800 pb-4 w-full">
                         <div>
-                            <h1 className="text-xl font-bold text-slate-100">{proyecto?.nombre || 'Detalle del Proyecto'}</h1>
+                            <h1 className="text-xl font-bold text-slate-100">{proyecto?.nombre || "Detalle del Proyecto"}</h1>
                             <p className="text-xs text-slate-400 font-mono">ID: {proyecto?.id}</p>
                         </div>
 
                         <div className="flex items-center gap-3 w-full sm:w-auto justify-end flex-wrap">
 
                             {/* Botón Agendar Comité */}
-                            <button
-                                type="button"
-                                onClick={() => setMostrarModalComite(true)}
-                                className="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-lg shadow-purple-500/20 cursor-pointer"
-                            >
-                                <Calendar size={14} /> Agendar Comité
-                            </button>
+                            {esAdminOLider && (
+                                <button
+                                    type="button"
+                                    onClick={() => setMostrarModalComite(true)}
+                                    className="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-lg shadow-purple-500/20 cursor-pointer"
+                                >
+                                    <Calendar size={14} /> Agendar Comité
+                                </button>
+                            )}
 
                             {/* Botón Reporte Ejecutivo (Base) */}
-                            <button 
-                                onClick={() => setMostrarModalReporte(true)} 
+                            <button
+                                onClick={() => setMostrarModalReporte(true)}
                                 className="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-lg shadow-purple-500/20 cursor-pointer"
                             >
                                 <FileText size={14} /> Reporte Ejecutivo
@@ -350,7 +351,7 @@ const DetalleProyecto = () => {
                 </div>
 
                 {/* Modal para Reprogramar Comité */}
-                {mostrarModalEditar && (
+                {mostrarModalEditar && esAdminOLider && (
                     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                         <form
                             onSubmit={async (e) => {
@@ -360,11 +361,11 @@ const DetalleProyecto = () => {
                                 try {
                                     const res = await api.put(`/comites/${comiteSeleccionado.id}`, {
                                         fechaHora: nuevaFechaHora,
-                                        motivo: 'Reprogramación por causa mayor',
+                                        motivo: "Reprogramación por causa mayor",
                                         id_usuario: idUsuarioReal, // 👈 Identidad enviada a auditoría
                                         usuario_id: idUsuarioReal
                                     }, {
-                                        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+                                        headers: { "Authorization": `Bearer ${localStorage.getItem("token")}` }
                                     });
 
                                     if (res.data.success) {
@@ -372,12 +373,12 @@ const DetalleProyecto = () => {
                                         setComites(prev => prev.map(c => c.id === comiteSeleccionado.id ? comiteActualizado : c));
                                         setMostrarModalEditar(false);
                                         setComiteSeleccionado(null);
-                                        setNuevaFechaHora('');
-                                        alert('¡Comité reprogramado con éxito! Se han actualizado las notificaciones por causa mayor.');
+                                        setNuevaFechaHora("");
+                                        alert("¡Comité reprogramado con éxito! Se han actualizado las notificaciones por causa mayor.");
                                     }
                                 } catch (err) {
-                                    console.error('Error al actualizar comité:', err);
-                                    alert('Hubo un error al intentar reprogramar el comité.');
+                                    console.error("Error al actualizar comité:", err);
+                                    alert("Hubo un error al intentar reprogramar el comité.");
                                 }
                             }}
                             className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-2xl text-slate-100 space-y-4"
@@ -399,15 +400,15 @@ const DetalleProyecto = () => {
                                     Seleccionar Comité a Reprogramar
                                 </label>
                                 <select
-                                    value={comiteSeleccionado?.id || ''}
+                                    value={comiteSeleccionado?.id || ""}
                                     onChange={(e) => {
                                         const idSeleccionado = Number(e.target.value);
                                         const comiteEncontrado = comites.find(c => c.id === idSeleccionado);
                                         if (comiteEncontrado) {
                                             setComiteSeleccionado(comiteEncontrado);
-                                            const fechaFormateada = comiteEncontrado.fechaHora 
-                                                ? new Date(comiteEncontrado.fechaHora).toISOString().slice(0, 16) 
-                                                : '';
+                                            const fechaFormateada = comiteEncontrado.fechaHora
+                                                ? new Date(comiteEncontrado.fechaHora).toISOString().slice(0, 16)
+                                                : "";
                                             setNuevaFechaHora(fechaFormateada);
                                         }
                                     }}
@@ -416,7 +417,7 @@ const DetalleProyecto = () => {
                                     <option value="" disabled>Selecciona un comité...</option>
                                     {(() => {
                                         const ahora = new Date();
-                                        const comitesFuturos = comites 
+                                        const comitesFuturos = comites
                                             ? comites.filter(c => new Date(c.fechaHora) >= ahora)
                                             : [];
 
@@ -426,7 +427,7 @@ const DetalleProyecto = () => {
 
                                         return comitesFuturos.map((c) => (
                                             <option key={c.id} value={c.id}>
-                                                {c.titulo} ({new Date(c.fechaHora).toLocaleDateString('es-ES', { dateStyle: 'medium' })})
+                                                {c.titulo} ({new Date(c.fechaHora).toLocaleDateString("es-ES", { dateStyle: "medium" })})
                                             </option>
                                         ));
                                     })()}
@@ -437,7 +438,7 @@ const DetalleProyecto = () => {
                             <div>
                                 <p className="text-xs text-slate-400 mb-1">Comité activo:</p>
                                 <p className="text-sm font-semibold text-slate-200 bg-slate-800/60 p-2 rounded-lg border border-slate-700/50">
-                                    {comiteSeleccionado ? comiteSeleccionado.titulo : 'Ninguno seleccionado'}
+                                    {comiteSeleccionado ? comiteSeleccionado.titulo : "Ninguno seleccionado"}
                                 </p>
                             </div>
 
@@ -475,31 +476,31 @@ const DetalleProyecto = () => {
                 )}
 
                 {/* Modal Oscuro para Agendar Comité */}
-                {mostrarModalComite && (
+                {mostrarModalComite && esAdminOLider && (
                     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                         <form
                             onSubmit={async (e) => {
                                 e.preventDefault();
                                 try {
-                                    const res = await api.post(`/comites/proyecto/${id}`,{
+                                    const res = await api.post(`/comites/proyecto/${id}`, {
                                         ...nuevoComiteState,
                                         idProyecto: proyecto?.id,
                                         id_usuario: idUsuarioReal, // 👈 Identidad enviada a auditoría
                                         usuario_id: idUsuarioReal
                                     }, {
-                                        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+                                        headers: { "Authorization": `Bearer ${localStorage.getItem("token")}` }
                                     });
 
                                     if (res.data.success) {
                                         const comiteCreado = res.data.data || res.data;
                                         setComites(prev => [...prev, comiteCreado]);
                                         setMostrarModalComite(false);
-                                        setNuevoComiteState({ titulo: '', tipo: 'Seguimiento', fechaHora: '', descripcion: '' });
-                                        alert('¡Comité programado con éxito! Las notificaciones automáticas han sido enviadas a los recursos.');
+                                        setNuevoComiteState({ titulo: "", tipo: "Seguimiento", fechaHora: "", descripcion: "" });
+                                        alert("¡Comité programado con éxito! Las notificaciones automáticas han sido enviadas a los recursos.");
                                     }
                                 } catch (err) {
-                                    console.error('Error al guardar comité:', err);
-                                    alert('Hubo un error al intentar agendar el comité. Inténtalo de nuevo.');
+                                    console.error("Error al guardar comité:", err);
+                                    alert("Hubo un error al intentar agendar el comité. Inténtalo de nuevo.");
                                 }
                             }}
                             className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-2xl text-slate-100 space-y-4"
@@ -514,7 +515,7 @@ const DetalleProyecto = () => {
                                     ✕
                                 </button>
                             </div>
-                            
+
                             <div>
                                 <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1">Título del Comité</label>
                                 <input
@@ -603,29 +604,29 @@ const DetalleProyecto = () => {
                                             Próximo Comité
                                         </span>
                                         <h3 className="text-sm font-bold text-slate-100">
-                                            {proximoComite ? proximoComite.titulo : 'Sin comités programados'}
+                                            {proximoComite ? proximoComite.titulo : "Sin comités programados"}
                                         </h3>
                                     </div>
                                     <p className="text-xs text-slate-400 mt-0.5">
-                                        {proximoComite 
-                                            ? `Tipo: ${proximoComite.tipo} • 📅 ${new Date(proximoComite.fechaHora).toLocaleString('es-ES', { dateStyle: 'full', timeStyle: 'short' })}`
-                                            : 'Utiliza el botón superior de "Agendar Comité" para programar el siguiente seguimiento.'}
+                                        {proximoComite
+                                            ? `Tipo: ${proximoComite.tipo} • 📅 ${new Date(proximoComite.fechaHora).toLocaleString("es-ES", { dateStyle: "full", timeStyle: "short" })}`
+                                            : "Utiliza el botón superior de \"Agendar Comité\" para programar el siguiente seguimiento."}
                                     </p>
                                 </div>
                             </div>
 
-                            {proximoComite && (
+                            {proximoComite && esAdminOLider && (
                                 <button
                                     onClick={() => {
                                         const idComite = proximoComite.id || proximoComite.idComite;
-                                        
+
                                         if (!idComite) {
-                                            alert('Error: El comité seleccionado no tiene un ID válido.');
+                                            alert("Error: El comité seleccionado no tiene un ID válido.");
                                             return;
                                         }
 
                                         setComiteSeleccionado(proximoComite);
-                                        const fechaFormateada = proximoComite.fechaHora ? new Date(proximoComite.fechaHora).toISOString().slice(0, 16) : '';
+                                        const fechaFormateada = proximoComite.fechaHora ? new Date(proximoComite.fechaHora).toISOString().slice(0, 16) : "";
                                         setNuevaFechaHora(fechaFormateada);
                                         setMostrarModalEditar(true);
                                     }}
@@ -997,13 +998,13 @@ const DetalleProyecto = () => {
                             <TrendingUp size={12} /> Porcentaje de Avance (%)
                         </span>
                         {(() => {
-                            const avanceCalculado = Number(proyecto.porcentaje_avance || 0); 
-                            
+                            const avanceCalculado = Number(proyecto.porcentaje_avance || 0);
+
                             return (
                                 <div className="flex items-center gap-2 mt-1">
                                     <div className="flex-1 bg-[#0B0A0F] h-2 rounded-full overflow-hidden border border-[#2D2845]">
-                                        <div 
-                                            className="bg-purple-500 h-full rounded-full transition-all duration-500" 
+                                        <div
+                                            className="bg-purple-500 h-full rounded-full transition-all duration-500"
                                             style={{ width: `${Math.min(Math.max(avanceCalculado, 0), 100)}%` }}
                                         ></div>
                                     </div>
@@ -1069,12 +1070,12 @@ const DetalleProyecto = () => {
                             return (
                                 <div className="flex items-center gap-2">
                                     <div className="flex-1 bg-[#0B0A0F] h-2 rounded-full overflow-hidden border border-[#2D2845]">
-                                        <div 
-                                            className={`h-full rounded-full transition-all duration-500 ${superaPresupuesto ? 'bg-red-500' : 'bg-emerald-500'}`} 
+                                        <div
+                                            className={`h-full rounded-full transition-all duration-500 ${superaPresupuesto ? "bg-red-500" : "bg-emerald-500"}`}
                                             style={{ width: `${Math.min(porcentajeEjecucion, 100)}%` }}
                                         ></div>
                                     </div>
-                                    <span className={`text-sm font-bold ${superaPresupuesto ? 'text-red-400' : 'text-emerald-400'}`}>
+                                    <span className={`text-sm font-bold ${superaPresupuesto ? "text-red-400" : "text-emerald-400"}`}>
                                         {p > 0 ? Math.round((c / p) * 100) : 0}%
                                     </span>
                                 </div>
@@ -1092,7 +1093,7 @@ const DetalleProyecto = () => {
                                 onClick={() => setMostrarFormKpi(!mostrarFormKpi)}
                                 className="bg-[#A855F7]/20 hover:bg-[#A855F7]/30 text-[#A855F7] border border-[#A855F7]/40 text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer"
                             >
-                                <Plus size={14} /> {mostrarFormKpi ? 'Cancelar' : 'Nuevo KPI'}
+                                <Plus size={14} /> {mostrarFormKpi ? "Cancelar" : "Nuevo KPI"}
                             </button>
                         )}
                     </div>
@@ -1189,14 +1190,14 @@ const DetalleProyecto = () => {
                                     disabled={guardandoKpi}
                                     className="px-5 py-2 rounded-lg text-sm font-medium text-slate-950 bg-emerald-400 hover:bg-emerald-300 transition-all disabled:opacity-50 shadow-lg shadow-emerald-950/50"
                                 >
-                                    {guardandoKpi ? 'Guardando...' : 'Crear KPI'}
+                                    {guardandoKpi ? "Guardando..." : "Crear KPI"}
                                 </button>
                             </div>
                         </form>
                     )}
 
-                    <SeccionKpis 
-                        proyectoId={id} 
+                    <SeccionKpis
+                        proyectoId={id}
                         esAdminOLider={esAdminOLider}
                         onEditKpi={handleEditarKpi}
                         onDeleteKpi={handleBorrarKpi}
@@ -1211,19 +1212,20 @@ const DetalleProyecto = () => {
 
             {/* Modal de Reporte Ejecutivo Controlado */}
             {mostrarModalReporte && (
-                <ReporteEjecutivoModal 
-                    proyecto={proyecto} 
-                    bitacora={bitacora} 
-                    onClose={() => setMostrarModalReporte(false)} 
+                <ReporteEjecutivoModal
+                    proyecto={proyecto}
+                    bitacora={bitacora}
+                    onClose={() => setMostrarModalReporte(false)}
                 />
             )}
+
             {/* 2. AGREGAS LA SECCIÓN DE RECURSOS AQUÍ ABAJO */}
             <section className="pt-4 border-t border-[#2D2845]">
                 <h2 className="text-lg font-bold mb-4 text-[#A855F7]">Gestión de Equipo y Recursos</h2>
-                
-                <GestionRecursos 
-                idProyecto={id} 
-                tienePrivilegios={true} // o la variable con la que evalúas el rol del usuario
+
+                <GestionRecursos
+                    idProyecto={id}
+                    tienePrivilegios={esAdminOLider}
                 />
             </section>
         </div>
