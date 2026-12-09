@@ -1,11 +1,13 @@
 import { Router } from 'express';
-import { 
-  obtenerUsuarios, 
-  crearUsuarioAdmin, 
-  actualizarRolUsuario, 
-  obtenerAuditoria 
+import {
+  obtenerUsuarios,
+  crearUsuarioAdmin,
+  actualizarRolUsuario,
+  reasignarContrasenaUsuario,
+  eliminarUsuarioAdmin,
+  obtenerAuditoria,
 } from '../controllers/admin.controller';
-import { verificarToken, verificarRol } from '../middlewares/auth.middleware'; // 👈 Corregido el nombre del archivo con punto
+import { verificarToken, verificarRol } from '../middlewares/auth.middleware';
 
 const router = Router();
 
@@ -15,6 +17,8 @@ router.use(verificarToken, verificarRol([1]));
 router.get('/usuarios', obtenerUsuarios);
 router.post('/usuarios', crearUsuarioAdmin);
 router.put('/usuarios/:id/rol', actualizarRolUsuario);
+router.patch('/usuarios/:id/password', reasignarContrasenaUsuario);
+router.delete('/usuarios/:id', eliminarUsuarioAdmin);
 router.get('/auditoria', obtenerAuditoria);
 
 export default router;

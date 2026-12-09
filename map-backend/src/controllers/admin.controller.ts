@@ -163,3 +163,146 @@ export const obtenerAuditoria = async (req: AuthRequest, res: Response): Promise
     res.status(500).json({ success: false, message: 'Error interno al obtener auditoría', error: error.message });
   }
 };
+
+// 🔑 5. Reasignar contraseña de un usuario (solo Admin)
+export const reasignarContrasenaUsuario = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const idUsuarioObjetivo = Number(req.params.id);
+    const nuevaContrasena = (
+      req.body?.nuevaContrasena ??
+      req.body?.contrasena ??
+      req.body?.password ??
+      ''
+    ).toString();
+
+    if (!Number.isInteger(idUsuarioObjetivo) || idUsuarioObjetivo <= 0) {
+      res.status(400).json({ success: false, message: 'ID de usuario no válido.' });
+      return;
+    }
+
+    if (nuevaContrasena.trim().length < 8) {
+      res.status(400).json({
+        success: false,
+        message: 'La nueva contraseña debe tener al menos 8 caracteres.',
+      });
+      return;
+    }
+
+    const existeQuery = await pool.query(
+      'SELECT id, nombre, correo FROM usuarios WHERE id = $1',
+      [idUsuarioObjetivo]
+    );
+
+    if (existeQuery.rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+
+    const usuarioObjetivo = existeQuery.rows[0];
+    const saltRounds = 10;
+    const contrasenaHash = await bcrypt.hash(nuevaContrasena, saltRounds);
+
+    await pool.query('UPDATE usuarios SET contrasena = $1 WHERE id = $2', [
+      contrasenaHash,
+      idUsuarioObjetivo,
+    ]);
+
+    await registrarAuditoria(
+      Number(req.usuario?.id),
+      'REASIGNAR_CONTRASENA',
+      `Se reasignó la contraseña del usuario ${usuarioObjetivo.correo} (ID ${idUsuarioObjetivo}).`
+    );
+
+    res.status(200).json({
+      success: true,
+      message: `Contraseña reasignada exitosamente para ${usuarioObjetivo.correo}.`,
+    });
+  } catch (error: any) {
+    console.error('❌ Error al reasignar contraseña:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error interno al reasignar la contraseña.',
+      error: error.message,
+    });
+  }
+};
+
+// 🗑️ 6. Eliminar un usuario (solo Admin)
+export const eliminarUsuarioAdmin = async (req: AuthRequest, res: Response): Promise<void> => {
+  const client = await pool.connect();
+  try {
+    const idUsuarioObjetivo = Number(req.params.id);
+    const idAdminActual = Number(req.usuario?.id);
+
+    if (!Number.isInteger(idUsuarioObjetivo) || idUsuarioObjetivo <= 0) {
+      res.status(400).json({ success: false, message: 'ID de usuario no válido.' });
+      return;
+    }
+
+    if (idAdminActual && idUsuarioObjetivo === idAdminActual) {
+      res.status(400).json({
+        success: false,
+        message: 'No puedes eliminar tu propia cuenta de administrador mientras tienes sesión activa.',
+      });
+      return;
+    }
+
+    const existeQuery = await client.query(
+      'SELECT id, nombre, correo, id_rol FROM usuarios WHERE id = $1',
+      [idUsuarioObjetivo]
+    );
+
+    if (existeQuery.rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Usuario no encontrado.' });
+      return;
+    }
+
+    const usuarioEliminado = existeQuery.rows[0];
+
+    await client.query('BEGIN');
+    try {
+      // Conservar el historial de auditoría sin romper la clave foránea hacia usuarios
+      await client.query(
+        'UPDATE logs_auditoria SET id_usuario_accion = NULL WHERE id_usuario_accion = $1',
+        [idUsuarioObjetivo]
+      );
+
+      await client.query('DELETE FROM usuarios WHERE id = $1', [idUsuarioObjetivo]);
+
+      await client.query('COMMIT');
+    } catch (txError) {
+      await client.query('ROLLBACK');
+      throw txError;
+    }
+
+    await registrarAuditoria(
+      idAdminActual || null,
+      'ELIMINAR_USUARIO',
+      `Se eliminó al usuario ${usuarioEliminado.correo} (ID ${idUsuarioObjetivo}, rol ${usuarioEliminado.id_rol}).`
+    );
+
+    res.status(200).json({
+      success: true,
+      message: `Usuario ${usuarioEliminado.correo} eliminado exitosamente.`,
+      idEliminado: idUsuarioObjetivo,
+    });
+  } catch (error: any) {
+    if (error?.code === '23503') {
+      res.status(409).json({
+        success: false,
+        message:
+          'No se puede eliminar el usuario porque tiene registros o asignaciones vinculadas en el sistema.',
+      });
+      return;
+    }
+
+    console.error('❌ Error al eliminar usuario:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error interno al eliminar el usuario.',
+      error: error.message,
+    });
+  } finally {
+    client.release();
+  }
+};
