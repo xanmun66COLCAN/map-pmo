@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { User, LogOut, Bell, Shield } from 'lucide-react';
+import { User, LogOut, Bell, Shield, Eye } from 'lucide-react';
 import logoMapPmo from '../assets/logo-map-pmo.png';
 import { obtenerPermisosPorRol } from '../utils/permissions';
 
-import api from '../api/axiosInstance'; // Verifica si tu ruta es ../api/axiosInstance o ../utils/axiosInstance
+import api from '../api/axiosInstance';
 
 function formatearTiempoRelativo(fechaIso) {
   if (!fechaIso) return '';
@@ -62,7 +62,6 @@ const Navbar = () => {
       const lista = Array.isArray(data) ? data : data?.notificaciones || [];
       setNotificaciones(lista);
     } catch (error) {
-      // Ignoramos silenciosamente si el endpoint aún no existe (404) o falla en segundo plano
       if (error.response?.status !== 404) {
         console.error('Error al cargar notificaciones:', error);
       }
@@ -156,7 +155,6 @@ const Navbar = () => {
           />
           <div>
             <div className="flex items-center gap-2.5">
-              {/* Indicador de Estado Activo */}
               <span
                 title="Database connected and online"
                 className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[9px] font-medium border cursor-help transition-all bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
@@ -205,7 +203,6 @@ const Navbar = () => {
               )}
             </button>
 
-            {/* Panel Desplegable */}
             {showNotifications && (
               <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-[#13111C] border border-purple-500/40 rounded-xl shadow-2xl py-3 px-4 z-50">
                 <div className="flex justify-between items-center mb-3 border-b border-purple-500/20 pb-2">
@@ -267,6 +264,11 @@ const Navbar = () => {
             <span>
               Welcome, <strong className="text-white">{nombreUsuario}</strong>
             </span>
+            {permisos.esSoloLectura && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                <Eye className="w-3 h-3" /> Solo Lectura
+              </span>
+            )}
           </div>
 
           {/* Botón de Cerrar Sesión */}

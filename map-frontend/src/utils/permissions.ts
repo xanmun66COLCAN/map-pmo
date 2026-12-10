@@ -8,11 +8,12 @@ export const ROLES = {
 
 export type RolId = (typeof ROLES)[keyof typeof ROLES];
 
-// En permissions.ts -> dentro de normalizarRol(rolRaw: unknown)
 export function normalizarRol(rolRaw: unknown): RolId | null {
   if (rolRaw && typeof rolRaw === 'object') {
     const obj = rolRaw as Record<string, unknown>;
-    return normalizarRol(obj.id ?? obj.id_rol ?? obj.rol_id ?? obj.nombre ?? obj.tipo_rol);
+    return normalizarRol(
+      obj.id ?? obj.id_rol ?? obj.rol_id ?? obj.nombre_rol ?? obj.nombre ?? obj.tipo_rol
+    );
   }
 
   if (typeof rolRaw === 'number' && [1, 2, 3, 4, 5].includes(rolRaw)) {
@@ -25,19 +26,21 @@ export function normalizarRol(rolRaw: unknown): RolId | null {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, ''); // elimina tildes (LÍDER -> LIDER)
 
- // En permissions.ts -> dentro de normalizarRol(rolRaw: unknown)
-const mapa: Record<string, RolId> = {
+  const mapa: Record<string, RolId> = {
     '1': ROLES.ADMIN,
     'ADMINISTRADOR': ROLES.ADMIN,
     'ADMIN': ROLES.ADMIN,
 
     '2': ROLES.LIDER_PROYECTO,
     'LIDER_PROYECTO': ROLES.LIDER_PROYECTO,
+    'LIDER DE PROYECTO': ROLES.LIDER_PROYECTO,
     'LIDER_PMO': ROLES.LIDER_PROYECTO,
+    'LIDER PMO': ROLES.LIDER_PROYECTO,
     'LIDER': ROLES.LIDER_PROYECTO,
 
     '3': ROLES.ANALISTA_PMO,
     'ANALISTA_PMO': ROLES.ANALISTA_PMO,
+    'ANALISTA PMO': ROLES.ANALISTA_PMO,
     'SOLICITANTE': ROLES.ANALISTA_PMO,
     'ANALISTA': ROLES.ANALISTA_PMO,
 
@@ -47,6 +50,9 @@ const mapa: Record<string, RolId> = {
 
     '5': ROLES.MIEMBRO_APOYO,
     'MIEMBRO_APOYO': ROLES.MIEMBRO_APOYO,
+    'MIEMBRO DE APOYO': ROLES.MIEMBRO_APOYO,
+    'MIEMBRO / APOYO': ROLES.MIEMBRO_APOYO,
+    'MIEMBRO': ROLES.MIEMBRO_APOYO,
   };
 
   return mapa[limpio] ?? null;
@@ -58,6 +64,8 @@ export function obtenerPermisosPorRol(rolRaw: unknown) {
   const esLider = rol === ROLES.LIDER_PROYECTO;
   const esAnalista = rol === ROLES.ANALISTA_PMO;
   const esSponsor = rol === ROLES.SPONSOR;
+  const esMiembroApoyo = rol === ROLES.MIEMBRO_APOYO;
+  const esSoloLectura = esSponsor || esMiembroApoyo;
 
   return {
     rol,
@@ -65,14 +73,19 @@ export function obtenerPermisosPorRol(rolRaw: unknown) {
     esLider,
     esAnalista,
     esSponsor,
-    // Vistas ejecutivas y de consulta
-    puedeVerDashboard: esAdmin || esLider || esAnalista || esSponsor,
-    puedeVerIniciativas: esAdmin || esLider || esAnalista || esSponsor,
-    puedeVerReporteEjecutivo: esAdmin || esLider || esAnalista || esSponsor,
-    // Acciones operativas y de edición
+    esMiembroApoyo,
+    esSoloLectura,
+
+    // Vistas de consulta (Rol 5 en modo solo lectura sobre sus proyectos asignados)
+    puedeVerDashboard: esAdmin || esLider || esAnalista || esSponsor || esMiembroApoyo,
+    puedeVerIniciativas: esAdmin || esLider || esAnalista || esSponsor || esMiembroApoyo,
+    puedeVerReporteEjecutivo: esAdmin || esLider || esAnalista || esSponsor || esMiembroApoyo,
+
+    // Acciones operativas y de edición (bloqueadas para Sponsor y Miembro de Apoyo)
     puedeCrearIniciativa: esAdmin || esLider,
     puedeEditarProyecto: esAdmin || esLider || esAnalista,
     puedeGestionarBitacoraYKpis: esAdmin || esLider || esAnalista,
+
     // Exclusivos de Administrador (Rol 1)
     puedeEliminarProyecto: esAdmin,
     puedeVerAuditoria: esAdmin,

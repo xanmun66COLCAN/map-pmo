@@ -1,6 +1,5 @@
 import { Request, Response } from 'express';
 import { PrismaClient } from '@prisma/client';
-import { crearNotificacionesMasivas } from '../helpers/notificacion.helper';
 
 export interface AuthRequest extends Request {
   usuario?: any;
@@ -61,7 +60,8 @@ function obtenerIdUsuario(usuario: any): number | null {
 }
 
 function esRolSoloLectura(usuario: any): boolean {
-  return obtenerRolUsuario(usuario) === ROLES.SPONSOR;
+  const rol = obtenerRolUsuario(usuario);
+  return rol === ROLES.SPONSOR || rol === ROLES.MIEMBRO_APOYO;
 }
 
 function puedeEditarProyectoOcrearKpi(usuario: any): boolean {
@@ -69,7 +69,6 @@ function puedeEditarProyectoOcrearKpi(usuario: any): boolean {
   return rol === ROLES.ADMIN || rol === ROLES.LIDER_PROYECTO;
 }
 
-// Función auxiliar para calcular el avance temporal estimado (0% a 100%)
 const calcularAvanceAutomatico = (
   fechaInicio: Date | null,
   fechaFin: Date | null,
@@ -111,6 +110,22 @@ async function obtenerDestinatariosProyecto(
   return ids;
 }
 
+async function obtenerIdsProyectosAsignados(usuario: any): Promise<string[]> {
+  const userId = obtenerIdUsuario(usuario);
+  if (!userId) return [];
+
+  try {
+    const asignaciones = await prisma.asignacionRecurso.findMany({
+      where: { usuario_id: userId },
+      select: { proyecto_id: true },
+    });
+    return Array.from(new Set(asignaciones.map((a) => a.proyecto_id).filter(Boolean)));
+  } catch (errAsignacion) {
+    console.warn('⚠️ Aviso al consultar asignacionRecurso:', errAsignacion);
+    return [];
+  }
+}
+
 // 🔐 Helper 1: Obtener IDs permitidos para listados según rol (null = todos)
 async function obtenerIdsProyectosPermitidos(usuario: any): Promise<string[] | null> {
   const rol = obtenerRolUsuario(usuario);
@@ -120,23 +135,14 @@ async function obtenerIdsProyectosPermitidos(usuario: any): Promise<string[] | n
     return null;
   }
 
-  // Líder de Proyecto (2): proyectos asignados en asignacionRecurso o donde figura como líder
+  // Miembro / Apoyo (5): solo proyectos donde está asignado como recurso
+  if (rol === ROLES.MIEMBRO_APOYO) {
+    return obtenerIdsProyectosAsignados(usuario);
+  }
+
+  // Líder de Proyecto (2): proyectos asignados o donde figura como líder
   if (rol === ROLES.LIDER_PROYECTO) {
-    const userId = obtenerIdUsuario(usuario);
-    let idsAsignados: string[] = [];
-
-    if (userId) {
-      try {
-        const asignaciones = await (prisma as any).asignacionRecurso.findMany({
-          where: { usuario_id: userId },
-          select: { proyecto_id: true },
-        });
-        idsAsignados = asignaciones.map((a: any) => a.proyecto_id).filter(Boolean);
-      } catch (errAsignacion) {
-        console.warn('⚠️ Aviso al consultar asignacionRecurso:', errAsignacion);
-      }
-    }
-
+    const idsAsignados = await obtenerIdsProyectosAsignados(usuario);
     const condiciones: any[] = [];
 
     if (idsAsignados.length > 0) {
@@ -166,7 +172,7 @@ async function obtenerIdsProyectosPermitidos(usuario: any): Promise<string[] | n
   return [];
 }
 
-// 🔐 Helper 2: Validar acceso puntual a un proyecto (soloLectura = true permite Sponsor)
+// 🔐 Helper 2: Validar acceso puntual a un proyecto (soloLectura = true permite Sponsor y Miembro asignado)
 async function puedeAccederProyecto(
   proyecto: any,
   usuario: any,
@@ -180,6 +186,14 @@ async function puedeAccederProyecto(
 
   if (rol === ROLES.SPONSOR) {
     return soloLectura;
+  }
+
+  if (rol === ROLES.MIEMBRO_APOYO) {
+    if (!soloLectura) return false;
+    const userId = obtenerIdUsuario(usuario);
+    if (!userId) return false;
+    const vinculados = await obtenerDestinatariosProyecto(proyecto.id, null);
+    return vinculados.includes(userId);
   }
 
   if (rol === ROLES.LIDER_PROYECTO) {
@@ -362,7 +376,7 @@ export const getProyectos = async (req: AuthRequest, res: Response): Promise<voi
   }
 };
 
-// GET BY ID (lectura permitida para Sponsor = 4)
+// GET BY ID (lectura permitida para Sponsor = 4 y Miembro asignado = 5)
 export const getProyectoById = async (req: AuthRequest, res: Response): Promise<void> => {
   const id = String(req.params.id);
   try {
@@ -422,12 +436,12 @@ export const getProyectoById = async (req: AuthRequest, res: Response): Promise<
   }
 };
 
-// CREATE (bloqueado para Sponsor = 4)
+// CREATE (bloqueado para roles de solo lectura: Sponsor = 4 y Miembro / Apoyo = 5)
 export const crearProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }
@@ -537,12 +551,12 @@ export const crearProyecto = async (req: AuthRequest, res: Response): Promise<vo
   }
 };
 
-// UPDATE (bloqueado para Sponsor = 4 y para Analista PMO = 3 en información general)
+// UPDATE (bloqueado para solo lectura y para Analista PMO = 3 en información general)
 export const updateProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }
@@ -745,12 +759,12 @@ export const deleteProyecto = async (req: AuthRequest, res: Response): Promise<v
   }
 };
 
-// ACTUALIZAR ESTADO DE INICIATIVA / PROYECTO (bloqueado para Sponsor = 4 y Analista PMO = 3)
+// ACTUALIZAR ESTADO DE INICIATIVA / PROYECTO
 export const actualizarEstadoIniciativa = async (req: AuthRequest, res: Response): Promise<void> => {
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }
@@ -891,12 +905,12 @@ export const getLogsAuditoria = async (req: AuthRequest, res: Response): Promise
   }
 };
 
-// AGREGAR REGISTRO DE BITÁCORA Y AUDITORÍA (bloqueado para Sponsor = 4)
+// AGREGAR REGISTRO DE BITÁCORA Y AUDITORÍA
 export const agregarSeguimiento = async (req: AuthRequest, res: Response): Promise<void> => {
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }
@@ -965,7 +979,7 @@ export const agregarSeguimiento = async (req: AuthRequest, res: Response): Promi
   }
 };
 
-// OBTENER LA BITÁCORA DE UN PROYECTO (lectura permitida para Sponsor = 4)
+// OBTENER LA BITÁCORA DE UN PROYECTO
 export const getBitacoraProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   const idProyecto = String(req.params.id);
   try {
@@ -997,7 +1011,7 @@ export const getBitacoraProyecto = async (req: AuthRequest, res: Response): Prom
   }
 };
 
-// ACTUALIZAR CALIFICACIÓN MULTICRITERIO (bloqueado para Sponsor = 4; permitido a Admin, Líder y Analista PMO)
+// ACTUALIZAR CALIFICACIÓN MULTICRITERIO
 export const actualizarEvaluacionMulticriterio = async (
   req: AuthRequest,
   res: Response
@@ -1005,7 +1019,7 @@ export const actualizarEvaluacionMulticriterio = async (
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }
@@ -1103,7 +1117,7 @@ export const actualizarEvaluacionMulticriterio = async (
 // 📊 GESTIÓN DE KPIS Y AUDITORÍA INTEGRADA
 // ==========================================
 
-// 🟢 GET: Obtener todos los KPIs de un proyecto específico (lectura permitida para Sponsor = 4)
+// 🟢 GET: Obtener todos los KPIs de un proyecto específico
 export const getKpisByProyecto = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const proyectoId = String(req.params.id);
@@ -1139,12 +1153,12 @@ export const getKpisByProyecto = async (req: AuthRequest, res: Response): Promis
   }
 };
 
-// 🟢 POST: Crear un nuevo KPI para una iniciativa con auditoría (bloqueado para Sponsor = 4 y Analista PMO = 3)
+// 🟢 POST: Crear un nuevo KPI para una iniciativa con auditoría
 export const crearKpi = async (req: AuthRequest, res: Response): Promise<void> => {
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }
@@ -1229,12 +1243,12 @@ export const crearKpi = async (req: AuthRequest, res: Response): Promise<void> =
   }
 };
 
-// 🟢 PUT: Actualizar el valor actual de un KPI y registrar su historial (bloqueado para Sponsor = 4)
+// 🟢 PUT: Actualizar el valor actual de un KPI y registrar su historial
 export const actualizarValorKpi = async (req: AuthRequest, res: Response): Promise<void> => {
   if (esRolSoloLectura(req.usuario)) {
     res.status(403).json({
       success: false,
-      message: 'Acceso prohibido: el perfil Sponsor es de solo lectura.',
+      message: 'Acceso prohibido: tu perfil es de solo lectura.',
     });
     return;
   }

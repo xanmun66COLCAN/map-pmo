@@ -32,7 +32,7 @@ export default function RutaProtegidaRol({ rolesPermitidos = [], children }) {
 
   if (!permitidosNormalizados.includes(rolActual)) {
     return rolActual === ROLES.MIEMBRO_APOYO
-      ? <Navigate to="/" replace />
+      ? <Navigate to="/iniciativas" replace />
       : <Navigate to="/dashboard" replace />;
   }
 

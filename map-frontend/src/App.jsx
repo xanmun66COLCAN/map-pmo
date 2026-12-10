@@ -1,10 +1,10 @@
 // src/App.jsx
 import React from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import Navbar from './components/Navbar'; 
-import Login from './views/Login'; 
-import Dashboard from './views/Dashboard'; 
-import DetalleProyecto from './views/DetalleProyecto'; 
+import Navbar from './components/Navbar';
+import Login from './views/Login';
+import Dashboard from './views/Dashboard';
+import DetalleProyecto from './views/DetalleProyecto';
 import ListaIniciativas from './views/ListaIniciativas';
 import VistaAdministracion from './views/VistaAdministracion';
 import RutaProtegidaAdmin from './components/RutaProtegidaAdmin';
@@ -29,47 +29,47 @@ function App() {
     <LayoutPrincipal>
       <Routes>
         <Route path="/" element={<Login />} />
-        
-        {/* Dashboard: Admin (1), Líder de Proyecto (2), Analista PMO (3) y Sponsor (4) */}
-        <Route 
-          path="/dashboard" 
+
+        {/* Dashboard: Admin (1), Líder de Proyecto (2), Analista PMO (3), Sponsor (4) y Miembro de Apoyo (5 - solo lectura) */}
+        <Route
+          path="/dashboard"
           element={
-            <RutaProtegidaRol rolesPermitidos={[1, 2, 3, 4]}>
+            <RutaProtegidaRol rolesPermitidos={[1, 2, 3, 4, 5]}>
               <Dashboard />
             </RutaProtegidaRol>
-          } 
+          }
         />
 
-        {/* Portafolio de Iniciativas: Admin (1), Líder de Proyecto (2), Analista PMO (3) y Sponsor (4) */}
-        <Route 
-          path="/iniciativas" 
+        {/* Portafolio de Iniciativas: Admin (1), Líder de Proyecto (2), Analista PMO (3), Sponsor (4) y Miembro de Apoyo (5 - solo lectura) */}
+        <Route
+          path="/iniciativas"
           element={
-            <RutaProtegidaRol rolesPermitidos={[1, 2, 3, 4]}>
+            <RutaProtegidaRol rolesPermitidos={[1, 2, 3, 4, 5]}>
               <ListaIniciativas />
             </RutaProtegidaRol>
-          } 
-        /> 
+          }
+        />
 
-        {/* Detalle de proyecto: Admin (1), Líder de Proyecto (2), Analista PMO (3) y Sponsor (4) */}
-        <Route 
-          path="/proyectos/:id" 
+        {/* Detalle de proyecto: Admin (1), Líder de Proyecto (2), Analista PMO (3), Sponsor (4) y Miembro de Apoyo (5 - solo lectura) */}
+        <Route
+          path="/proyectos/:id"
           element={
-            <RutaProtegidaRol rolesPermitidos={[1, 2, 3, 4]}>
+            <RutaProtegidaRol rolesPermitidos={[1, 2, 3, 4, 5]}>
               <DetalleProyecto />
             </RutaProtegidaRol>
-          } 
+          }
         />
 
         {/* Panel de Administración: SOLO Admin (1) */}
-        <Route 
-          path="/admin" 
+        <Route
+          path="/admin"
           element={
             <RutaProtegidaAdmin>
               <VistaAdministracion />
             </RutaProtegidaAdmin>
-          } 
+          }
         />
-        
+
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </LayoutPrincipal>

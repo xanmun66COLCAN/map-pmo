@@ -46,42 +46,6 @@ const DetalleProyecto = () => {
     });
     const [guardandoBitacora, setGuardandoBitacora] = useState(false);
 
-    const usuarioLogueado = JSON.parse(localStorage.getItem("usuario")) || {};
-    const rolRaw =
-        usuarioLogueado.rol ??
-        usuarioLogueado.tipo_rol ??
-        usuarioLogueado.id_rol ??
-        usuarioLogueado.rol_id;
-    const permisos = obtenerPermisosPorRol(rolRaw);
-    const idUsuarioReal = usuarioLogueado.id || usuarioLogueado.id_usuario || usuarioLogueado.usuario_id;
-
-    const handleActualizarComite = async (e) => {
-        e.preventDefault();
-        if (!comiteSeleccionado) return;
-
-        try {
-            const res = await api.put(`/comites/${comiteSeleccionado.id}`, {
-                fechaHora: nuevaFechaHora,
-                motivo: "Reprogramación por causa mayor",
-                id_usuario: idUsuarioReal, // 👈 Enviado para registro en la auditoría
-                usuario_id: idUsuarioReal
-            });
-
-            if (res.data.success) {
-                // Actualizamos la lista localmente reemplazando el comité modificado
-                setComites(prev => prev.map(c => c.id === comiteSeleccionado.id ? res.data.data : c));
-                setMostrarModalEditar(false);
-                setComiteSeleccionado(null);
-                alert("¡Comité reprogramado con éxito! Se han actualizado las notificaciones.");
-            }
-        } catch (err) {
-            console.error("Error al actualizar comité:", err);
-            alert("Hubo un error al intentar reprogramar el comité.");
-        }
-    };
-
-    const esAdminOLider = permisos.puedeEditarProyecto;
-
     // Estados para el formulario de nuevo KPI
     const [mostrarFormKpi, setMostrarFormKpi] = useState(false);
     const [nuevoKpi, setNuevoKpi] = useState({
@@ -93,8 +57,27 @@ const DetalleProyecto = () => {
     });
     const [guardandoKpi, setGuardandoKpi] = useState(false);
 
+    let usuarioLogueado = {};
+    try {
+        usuarioLogueado = JSON.parse(localStorage.getItem("usuario") || "{}") || {};
+    } catch {
+        usuarioLogueado = {};
+    }
+
+    const rolRaw =
+        usuarioLogueado.rol ??
+        usuarioLogueado.tipo_rol ??
+        usuarioLogueado.id_rol ??
+        usuarioLogueado.rol_id;
+    const permisos = obtenerPermisosPorRol(rolRaw);
+    const puedeEditar = !permisos.esSoloLectura && permisos.puedeEditarProyecto;
+    const puedeCambiarEstado = !permisos.esSoloLectura && permisos.puedeCrearIniciativa;
+    const esAdminOLider = puedeEditar;
+    const idUsuarioReal = usuarioLogueado.id || usuarioLogueado.id_usuario || usuarioLogueado.usuario_id;
+
     // Funciones para KPIs
     const handleEditarKpi = async (kpiId, kpiActualizado) => {
+        if (!puedeEditar) return;
         try {
             await api.put(`/proyectos/${id}/kpis/${kpiId}`, {
                 ...kpiActualizado,
@@ -109,6 +92,7 @@ const DetalleProyecto = () => {
     };
 
     const handleBorrarKpi = async (kpiId) => {
+        if (!puedeEditar) return;
         if (!window.confirm("¿Estás seguro de que deseas eliminar este KPI? Esta acción quedará registrada en el log de auditoría.")) {
             return;
         }
@@ -125,6 +109,7 @@ const DetalleProyecto = () => {
 
     const handleCrearKpi = async (e) => {
         e.preventDefault();
+        if (!puedeEditar) return;
         if (!nuevoKpi.nombre || !nuevoKpi.valor_objetivo) {
             alert("El nombre del KPI y el valor objetivo son obligatorios.");
             return;
@@ -143,7 +128,7 @@ const DetalleProyecto = () => {
 
             alert("✅ ¡KPI creado exitosamente!");
             setMostrarFormKpi(false);
-            setNuevoKpi({ nombre: "", valor_objetivo: "", valor_actual: "", unidad: "%" });
+            setNuevoKpi({ nombre: "", valor_objetivo: "", valor_actual: "", unidad: "%", descripcion: "" });
 
             window.location.reload();
         } catch (err) {
@@ -171,10 +156,6 @@ const DetalleProyecto = () => {
                 const datosProyecto = resProyecto.data?.data || resProyecto.data;
                 const datosBitacora = resBitacora.data?.data || resBitacora.data || [];
 
-                // Fallback resiliente para recuperar comités:
-                // 1. Revisa resComites
-                // 2. Revisa datosProyecto.comites (minúscula)
-                // 3. Revisa datosProyecto.Comite (mayúscula original)
                 const datosComites =
                     (resComites.data?.data || resComites.data || []).length > 0
                         ? (resComites.data?.data || resComites.data)
@@ -182,7 +163,7 @@ const DetalleProyecto = () => {
 
                 setProyecto(datosProyecto);
                 setFormData(datosProyecto);
-                setBitacora(datosBitacora);
+                setBitacora(Array.isArray(datosBitacora) ? datosBitacora : []);
                 setComites(Array.isArray(datosComites) ? datosComites : []);
                 setError("");
             } catch (err) {
@@ -199,7 +180,9 @@ const DetalleProyecto = () => {
     }, [id, navigate]);
 
     const handleChange = (e) => {
+        if (!puedeEditar) return;
         const { name, value } = e.target;
+        if (name === "estado" && !puedeCambiarEstado) return;
         setFormData((prev) => ({
             ...prev,
             [name]: value
@@ -207,9 +190,13 @@ const DetalleProyecto = () => {
     };
 
     const handleSave = async () => {
+        if (!puedeEditar) return;
         try {
             setSaving(true);
             const { entregables_completados, ...datosAEnviar } = formData;
+            if (!puedeCambiarEstado) {
+                delete datosAEnviar.estado;
+            }
 
             const response = await api.put(`/proyectos/${id}`, {
                 ...datosAEnviar,
@@ -232,6 +219,7 @@ const DetalleProyecto = () => {
 
     const handleGuardarSeguimiento = async (e) => {
         e.preventDefault();
+        if (!puedeEditar) return;
         if (!nuevoSeguimiento.detalle_seguimiento) {
             alert("El detalle del seguimiento es obligatorio.");
             return;
@@ -285,6 +273,8 @@ const DetalleProyecto = () => {
         );
     }
 
+    const editandoActivo = isEditing && puedeEditar;
+
     return (
         <div className="min-h-screen bg-[#0B0A0F] text-white p-6 flex flex-col items-center relative pb-24">
             <div className="w-full max-w-4xl">
@@ -302,9 +292,8 @@ const DetalleProyecto = () => {
                         </div>
 
                         <div className="flex items-center gap-3 w-full sm:w-auto justify-end flex-wrap">
-
                             {/* Botón Agendar Comité */}
-                            {esAdminOLider && (
+                            {puedeEditar && (
                                 <button
                                     type="button"
                                     onClick={() => setMostrarModalComite(true)}
@@ -326,8 +315,8 @@ const DetalleProyecto = () => {
                                 <Code size={14} /> {showDebug ? "Ocultar JSON" : "Ver JSON"}
                             </button>
 
-                            {esAdminOLider ? (
-                                isEditing ? (
+                            {puedeEditar ? (
+                                editandoActivo ? (
                                     <div className="flex items-center gap-2">
                                         <button onClick={() => { setIsEditing(false); setFormData(proyecto); }} className="bg-[#2D2845] hover:bg-[#3D375B] text-gray-300 text-xs px-3 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer">
                                             <X size={14} /> Cancelar
@@ -342,7 +331,7 @@ const DetalleProyecto = () => {
                                     </button>
                                 )
                             ) : (
-                                <span className="text-[11px] text-gray-400 bg-[#13111C] px-3 py-1.5 rounded-lg border border-[#2D2845]">
+                                <span className="text-[11px] text-amber-300 bg-amber-500/10 px-3 py-1.5 rounded-lg border border-amber-500/30">
                                     👁️ Modo Solo Lectura
                                 </span>
                             )}
@@ -351,7 +340,7 @@ const DetalleProyecto = () => {
                 </div>
 
                 {/* Modal para Reprogramar Comité */}
-                {mostrarModalEditar && esAdminOLider && (
+                {mostrarModalEditar && puedeEditar && (
                     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                         <form
                             onSubmit={async (e) => {
@@ -362,7 +351,7 @@ const DetalleProyecto = () => {
                                     const res = await api.put(`/comites/${comiteSeleccionado.id}`, {
                                         fechaHora: nuevaFechaHora,
                                         motivo: "Reprogramación por causa mayor",
-                                        id_usuario: idUsuarioReal, // 👈 Identidad enviada a auditoría
+                                        id_usuario: idUsuarioReal,
                                         usuario_id: idUsuarioReal
                                     }, {
                                         headers: { "Authorization": `Bearer ${localStorage.getItem("token")}` }
@@ -394,7 +383,6 @@ const DetalleProyecto = () => {
                                 </button>
                             </div>
 
-                            {/* Selector desplegable de comités futuros */}
                             <div>
                                 <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1">
                                     Seleccionar Comité a Reprogramar
@@ -434,7 +422,6 @@ const DetalleProyecto = () => {
                                 </select>
                             </div>
 
-                            {/* Información del comité seleccionado */}
                             <div>
                                 <p className="text-xs text-slate-400 mb-1">Comité activo:</p>
                                 <p className="text-sm font-semibold text-slate-200 bg-slate-800/60 p-2 rounded-lg border border-slate-700/50">
@@ -476,7 +463,7 @@ const DetalleProyecto = () => {
                 )}
 
                 {/* Modal Oscuro para Agendar Comité */}
-                {mostrarModalComite && esAdminOLider && (
+                {mostrarModalComite && puedeEditar && (
                     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
                         <form
                             onSubmit={async (e) => {
@@ -485,7 +472,7 @@ const DetalleProyecto = () => {
                                     const res = await api.post(`/comites/proyecto/${id}`, {
                                         ...nuevoComiteState,
                                         idProyecto: proyecto?.id,
-                                        id_usuario: idUsuarioReal, // 👈 Identidad enviada a auditoría
+                                        id_usuario: idUsuarioReal,
                                         usuario_id: idUsuarioReal
                                     }, {
                                         headers: { "Authorization": `Bearer ${localStorage.getItem("token")}` }
@@ -615,7 +602,7 @@ const DetalleProyecto = () => {
                                 </div>
                             </div>
 
-                            {proximoComite && esAdminOLider && (
+                            {proximoComite && puedeEditar && (
                                 <button
                                     onClick={() => {
                                         const idComite = proximoComite.id || proximoComite.idComite;
@@ -660,7 +647,7 @@ const DetalleProyecto = () => {
                             <span className="text-[10px] text-[#A855F7] font-bold uppercase tracking-wider bg-[#A855F7]/10 px-2.5 py-1 rounded-md border border-[#A855F7]/20">
                                 Código: {proyecto.codigo || "N/A"}
                             </span>
-                            {isEditing ? (
+                            {editandoActivo ? (
                                 <input
                                     type="text"
                                     name="nombre"
@@ -674,7 +661,7 @@ const DetalleProyecto = () => {
                         </div>
 
                         {/* Estado */}
-                        {isEditing ? (
+                        {editandoActivo && puedeCambiarEstado ? (
                             <select
                                 name="estado"
                                 value={formData.estado || ""}
@@ -703,7 +690,7 @@ const DetalleProyecto = () => {
                     {/* Descripción */}
                     <div>
                         <h3 className="text-xs text-[#94A3B8] uppercase font-bold tracking-wider mb-2">Descripción General</h3>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <textarea
                                 name="descripcion"
                                 rows={4}
@@ -749,7 +736,7 @@ const DetalleProyecto = () => {
                             </h3>
                             <p className="text-xs text-gray-400 mt-0.5">Historial estructurado para el reporte informativo de la iniciativa.</p>
                         </div>
-                        {esAdminOLider && (
+                        {puedeEditar && (
                             <button
                                 onClick={() => setMostrarFormBitacora(!mostrarFormBitacora)}
                                 className="bg-[#A855F7]/20 hover:bg-[#A855F7]/30 text-[#A855F7] border border-[#A855F7]/40 text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer"
@@ -760,7 +747,7 @@ const DetalleProyecto = () => {
                     </div>
 
                     {/* Formulario Nuevo Seguimiento */}
-                    {mostrarFormBitacora && (
+                    {mostrarFormBitacora && puedeEditar && (
                         <form onSubmit={handleGuardarSeguimiento} className="bg-[#0B0A0F] border border-[#2D2845] p-4 rounded-xl mb-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-[11px] text-gray-400 uppercase font-bold mb-1">Fecha de Seguimiento</label>
@@ -888,7 +875,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <User size={12} /> Líder del Proyecto
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <input
                                 type="text"
                                 name="lider_proyecto"
@@ -905,7 +892,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <User size={12} /> Project Manager a cargo
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <input
                                 type="text"
                                 name="project_manager"
@@ -925,7 +912,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <Briefcase size={12} /> Departamento
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <select
                                 name="departamento"
                                 value={formData.departamento || ""}
@@ -957,7 +944,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <Calendar size={12} /> Fecha de Inicio
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <input
                                 type="date"
                                 name="fecha_inicio"
@@ -977,7 +964,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <Calendar size={12} /> Fecha Fin Prevista
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <input
                                 type="date"
                                 name="fecha_fin"
@@ -1019,7 +1006,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <DollarSign size={12} /> Presupuesto Planificado
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <input
                                 type="number"
                                 name="presupuesto"
@@ -1039,7 +1026,7 @@ const DetalleProyecto = () => {
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <DollarSign size={12} /> Costo Real Ejecutado
                         </span>
-                        {isEditing ? (
+                        {editandoActivo ? (
                             <input
                                 type="number"
                                 name="costo_real"
@@ -1088,7 +1075,7 @@ const DetalleProyecto = () => {
                 <div className="bg-[#13111C] border border-[#2D2845] rounded-xl p-6 shadow-xl mb-6">
                     <div className="flex justify-between items-center mb-4 pb-3 border-b border-[#2D2845]">
                         <h3 className="text-sm font-bold text-white uppercase tracking-wider">📊 Indicadores Clave (KPIs)</h3>
-                        {esAdminOLider && (
+                        {puedeEditar && (
                             <button
                                 onClick={() => setMostrarFormKpi(!mostrarFormKpi)}
                                 className="bg-[#A855F7]/20 hover:bg-[#A855F7]/30 text-[#A855F7] border border-[#A855F7]/40 text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all cursor-pointer"
@@ -1098,13 +1085,12 @@ const DetalleProyecto = () => {
                         )}
                     </div>
 
-                    {mostrarFormKpi && (
-                        <form onSubmit={handleCrearKpi} className="space-y-4 bg-slate-900 p-6 rounded-xl border border-slate-800 shadow-xl text-slate-100">
+                    {mostrarFormKpi && puedeEditar && (
+                        <form onSubmit={handleCrearKpi} className="space-y-4 bg-slate-900 p-6 rounded-xl border border-slate-800 shadow-xl text-slate-100 mb-4">
                             <h3 className="text-lg font-semibold text-emerald-400 flex items-center gap-2">
                                 <span>📊</span> Nuevo Indicador de Rendimiento (KPI)
                             </h3>
 
-                            {/* Campo Nombre */}
                             <div>
                                 <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1">
                                     Nombre del KPI <span className="text-red-400">*</span>
@@ -1119,7 +1105,6 @@ const DetalleProyecto = () => {
                                 />
                             </div>
 
-                            {/* Fila doble: Valor Objetivo y Valor Actual */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1">
@@ -1148,7 +1133,6 @@ const DetalleProyecto = () => {
                                 </div>
                             </div>
 
-                            {/* Campo Unidad de Medida */}
                             <div>
                                 <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1">
                                     Unidad de Medida
@@ -1162,7 +1146,6 @@ const DetalleProyecto = () => {
                                 />
                             </div>
 
-                            {/* Campo de Descripción */}
                             <div>
                                 <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1">
                                     Descripción (Opcional)
@@ -1176,7 +1159,6 @@ const DetalleProyecto = () => {
                                 />
                             </div>
 
-                            {/* Botones de acción estilizados */}
                             <div className="flex items-center justify-end space-x-3 pt-2 border-t border-slate-800">
                                 <button
                                     type="button"
@@ -1199,6 +1181,7 @@ const DetalleProyecto = () => {
                     <SeccionKpis
                         proyectoId={id}
                         esAdminOLider={esAdminOLider}
+                        esSoloLectura={permisos.esSoloLectura}
                         onEditKpi={handleEditarKpi}
                         onDeleteKpi={handleBorrarKpi}
                     />
@@ -1206,7 +1189,14 @@ const DetalleProyecto = () => {
 
                 {/* Secciones Adicionales */}
                 <div className="space-y-6">
-                    <EvaluacionMulticriterio proyecto={proyecto} setProyecto={setProyecto} isEditing={isEditing} formData={formData} setFormData={setFormData} />
+                    <EvaluacionMulticriterio
+                        proyecto={proyecto}
+                        setProyecto={setProyecto}
+                        isEditing={editandoActivo}
+                        esSoloLectura={permisos.esSoloLectura}
+                        formData={formData}
+                        setFormData={setFormData}
+                    />
                 </div>
             </div>
 
@@ -1219,13 +1209,14 @@ const DetalleProyecto = () => {
                 />
             )}
 
-            {/* 2. AGREGAS LA SECCIÓN DE RECURSOS AQUÍ ABAJO */}
-            <section className="pt-4 border-t border-[#2D2845]">
+            {/* Gestión de Equipo y Recursos */}
+            <section className="pt-4 border-t border-[#2D2845] w-full max-w-4xl mt-6">
                 <h2 className="text-lg font-bold mb-4 text-[#A855F7]">Gestión de Equipo y Recursos</h2>
 
                 <GestionRecursos
                     idProyecto={id}
                     tienePrivilegios={esAdminOLider}
+                    esSoloLectura={permisos.esSoloLectura}
                 />
             </section>
         </div>

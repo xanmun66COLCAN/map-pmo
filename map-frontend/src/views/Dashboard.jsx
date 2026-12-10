@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import NuevoProyecto from '../components/NuevoProyecto';
 import api from '../api/axiosInstance';
+import { obtenerPermisosPorRol } from '../utils/permissions';
 
 const COLORS_ESTADO = {
   Completado: '#22C55E',
@@ -39,6 +40,15 @@ const Dashboard = () => {
   const [filtroEstado, setFiltroEstado] = useState('TODOS');
 
   const navigate = useNavigate();
+
+  let usuarioLogueado = {};
+  try {
+    usuarioLogueado = JSON.parse(localStorage.getItem('usuario') || '{}') || {};
+  } catch {
+    usuarioLogueado = {};
+  }
+  const permisos = obtenerPermisosPorRol(usuarioLogueado);
+  const puedeCrearIniciativa = !permisos.esSoloLectura && permisos.puedeCrearIniciativa;
 
   const cargarDatos = useCallback(async () => {
     try {
@@ -110,12 +120,12 @@ const Dashboard = () => {
         else if (['En Pausa', 'En-Pausa', 'En_Pausa', 'EnPausa'].includes(est)) estadosMap.En_Pausa++;
 
         // Departamento
-        const depto = 
-          p.solicitante?.departamento || 
-          p.area || 
-          p.departamento || 
-          p.nombre_departamento || 
-          p.gerencia || 
+        const depto =
+          p.solicitante?.departamento ||
+          p.area ||
+          p.departamento ||
+          p.nombre_departamento ||
+          p.gerencia ||
           'General';
 
         if (!departamentosMap[depto]) {
@@ -224,7 +234,7 @@ const Dashboard = () => {
           return (b.nombre || b.titulo || '').localeCompare(a.nombre || a.titulo || '');
 
         case 'presupuesto_desc':
-          return (Number(b.presupuesto_estimado || b.presupuesto) || 0) - (Number(a.presupuesto_estimado || a.presupuesto) || 0);
+          return (Number(b.presupuesto_estimado || b.presupuesto) || 0) - (Number(a.presupuesto_estimado || b.presupuesto) || 0);
 
         case 'presupuesto_asc':
           return (Number(a.presupuesto_estimado || a.presupuesto) || 0) - (Number(b.presupuesto_estimado || b.presupuesto) || 0);
@@ -240,7 +250,7 @@ const Dashboard = () => {
   };
 
   const proyectosFiltrados = proyectos.filter((proyecto) => {
-    const cumpleBusqueda = 
+    const cumpleBusqueda =
       (proyecto.nombre && proyecto.nombre.toLowerCase().includes(searchTerm.toLowerCase())) ||
       (proyecto.codigo && proyecto.codigo.toLowerCase().includes(searchTerm.toLowerCase())) ||
       (proyecto.descripcion && proyecto.descripcion.toLowerCase().includes(searchTerm.toLowerCase()));
@@ -253,9 +263,15 @@ const Dashboard = () => {
   return (
     <div className="min-h-screen bg-[#0B0A0F] text-white p-6 flex flex-col items-center">
       <div className="w-full max-w-6xl">
-        
-        {/* Botones de acción principales de la vista (El Navbar Global maneja el título y usuario arriba) */}
-        <div className="flex justify-end items-center gap-3 mb-8 pt-2">
+
+        {/* Botones de acción principales de la vista */}
+        <div className="flex justify-end items-center gap-3 mb-8 pt-2 flex-wrap">
+          {permisos.esSoloLectura && (
+            <span className="text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30 px-3 py-1.5 rounded-lg">
+              👁️ Modo Solo Lectura
+            </span>
+          )}
+
           <button
             onClick={() => navigate('/iniciativas')}
             className="text-xs bg-[#13111C] border border-[#A855F7]/40 hover:border-[#A855F7] text-white font-semibold px-4 py-2 rounded-lg transition-all shadow-md flex items-center gap-2"
@@ -263,12 +279,14 @@ const Dashboard = () => {
             📂 Portafolio
           </button>
 
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="text-xs bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:from-[#9333EA] hover:to-[#6D28D9] text-white font-bold px-4 py-2 rounded-lg transition-all shadow-lg"
-          >
-            + Nueva Iniciativa
-          </button>
+          {puedeCrearIniciativa && (
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="text-xs bg-gradient-to-r from-[#A855F7] to-[#7C3AED] hover:from-[#9333EA] hover:to-[#6D28D9] text-white font-bold px-4 py-2 rounded-lg transition-all shadow-lg"
+            >
+              + Nueva Iniciativa
+            </button>
+          )}
         </div>
 
         {error && (
@@ -329,10 +347,10 @@ const Dashboard = () => {
 
                 {/* SECCIÓN DE GRÁFICOS */}
                 <div className="space-y-6">
-                  
+
                   {/* Fila Superior */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    
+
                     {/* Gráfico 1: Estado de Proyectos (Pie) */}
                     <div className="bg-[#13111C] border border-[#2D2845] p-5 rounded-xl shadow-lg">
                       <h2 className="text-sm font-bold text-[#94A3B8] uppercase tracking-wider mb-4">
@@ -409,8 +427,8 @@ const Dashboard = () => {
                     </h2>
                     <div className="h-72">
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart 
-                          data={kpiData?.porDepartamento || []} 
+                        <BarChart
+                          data={kpiData?.porDepartamento || []}
                           margin={{ top: 10, right: 10, left: -15, bottom: 25 }}
                         >
                           <XAxis
@@ -428,16 +446,16 @@ const Dashboard = () => {
                           />
                           <Tooltip
                             formatter={(value, name) => [`${value} iniciativas`, name]}
-                            contentStyle={{ 
-                              backgroundColor: '#13111C', 
-                              borderColor: '#2D2845', 
-                              borderRadius: '8px', 
-                              color: '#fff', 
-                              fontSize: '12px' 
+                            contentStyle={{
+                              backgroundColor: '#13111C',
+                              borderColor: '#2D2845',
+                              borderRadius: '8px',
+                              color: '#fff',
+                              fontSize: '12px'
                             }}
                           />
                           <Legend wrapperStyle={{ fontSize: '11px', color: '#94A3B8' }} verticalAlign="top" />
-                          
+
                           <Bar dataKey="Aprobado" name="Aprobado" stackId="a" fill={COLORS_ESTADO.Aprobado} />
                           <Bar dataKey="En_Proceso" name="En Proceso" stackId="a" fill={COLORS_ESTADO.En_Proceso} />
                           <Bar dataKey="Completado" name="Completado" stackId="a" fill={COLORS_ESTADO.Completado} />
@@ -455,7 +473,7 @@ const Dashboard = () => {
 
             {/* SECCIÓN DE FILTROS Y TARJETAS */}
             <div className="border-t border-[#2D2845] pt-6">
-              
+
               <div className="flex flex-col md:flex-row justify-between items-center gap-4 mb-6 bg-[#13111C] border border-[#2D2845] p-4 rounded-xl">
                 <div className="w-full md:w-1/2">
                   <input
@@ -525,8 +543,8 @@ const Dashboard = () => {
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   {ordenarProyectos(proyectosFiltrados).slice(0, 4).map((proyecto) => (
-                    <div 
-                      key={proyecto.id || proyecto.id_iniciativa} 
+                    <div
+                      key={proyecto.id || proyecto.id_iniciativa}
                       onClick={() => navigate(`/proyectos/${proyecto.id || proyecto.id_iniciativa}`)}
                       className="cursor-pointer relative bg-[#13111C] border border-[#2D2845] rounded-xl p-5 shadow-lg hover:border-[#A855F7]/80 hover:scale-[1.01] transition-all duration-300 overflow-hidden"
                     >
@@ -543,7 +561,7 @@ const Dashboard = () => {
                         </p>
                       </div>
 
-                      {/* NUEVO: Visualización del Project Manager a cargo en la tarjeta */}
+                      {/* Visualización del Project Manager a cargo en la tarjeta */}
                       <div className="flex items-center gap-1.5 text-xs text-purple-300 mb-4 bg-[#1A1726] px-3 py-1.5 rounded-lg border border-[#2D2845]">
                         <span className="font-semibold text-[#64748B]">PM a cargo:</span>
                         <span className="truncate font-medium">{proyecto.project_manager || 'Sin asignar'}</span>
@@ -551,7 +569,7 @@ const Dashboard = () => {
 
                       <div className="flex justify-between items-center text-[10px] uppercase font-semibold tracking-wider pt-4 border-t border-[#2D2845]">
                         <span className="text-[#94A3B8]">Código: {proyecto.codigo || 'N/A'}</span>
-                        
+
                         <span className={`px-2.5 py-0.5 rounded-full border ${
                           proyecto.estado === 'Aprobado' || proyecto.estado === 'Completado' ? 'bg-[#22C55E]/10 text-[#22C55E] border-[#22C55E]/30' :
                           proyecto.estado === 'Evaluacion' || proyecto.estado === 'En_Proceso' ? 'bg-blue-500/10 text-blue-400 border-blue-500/30' :
@@ -571,11 +589,13 @@ const Dashboard = () => {
 
       </div>
 
-      <NuevoProyecto
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onProyectoCreado={handleProyectoCreado}
-      />
+      {puedeCrearIniciativa && (
+        <NuevoProyecto
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          onProyectoCreado={handleProyectoCreado}
+        />
+      )}
     </div>
   );
 };

@@ -9,7 +9,7 @@ const MAPA_ROLES: Record<number, string> = {
   2: 'LIDER_PROYECTO',
   3: 'ANALISTA_PMO',
   4: 'SPONSOR',
-  5: 'MIEMBRO_APOYO'
+  5: 'MIEMBRO_APOYO',
 };
 
 export const login = async (req: Request, res: Response): Promise<void> => {
@@ -48,26 +48,20 @@ export const login = async (req: Request, res: Response): Promise<void> => {
     }
 
     const rolId = Number(usuario.id_rol);
+    const rolNombre = MAPA_ROLES[rolId] || 'MIEMBRO_APOYO';
 
-    if (rolId === 5) {
-      await registrarAuditoria(
-        usuario.id,
-        'LOGIN_BLOQUEADO',
-        `Intento de inicio de sesión bloqueado para el usuario ${usuario.correo} con rol ID 5 (Miembro / Apoyo).`
-      );
-      res.status(403).json({
-        message: 'Este perfil (Miembro / Apoyo) no tiene acceso habilitado para iniciar sesión.'
-      });
-      return;
-    }
+    await registrarAuditoria(
+      usuario.id,
+      'LOGIN_EXITOSO',
+      `El usuario ${usuario.correo} (rol ${rolId} - ${rolNombre}) inició sesión exitosamente en el sistema.`
+    ); 
 
-    const rolNombre = MAPA_ROLES[rolId] || 'SOLICITANTE';
     const secretKey = process.env.JWT_SECRET || 'clave_secreta_por_defecto';
     const token = jwt.sign(
       {
         id: usuario.id,
         correo: usuario.correo,
-        rol: rolId
+        rol: rolId,
       },
       secretKey,
       { expiresIn: '8h' }
@@ -87,8 +81,8 @@ export const login = async (req: Request, res: Response): Promise<void> => {
         nombre: usuario.nombre,
         correo: usuario.correo,
         id_rol: rolId,
-        rol: rolNombre
-      }
+        rol: rolNombre,
+      },
     });
   } catch (error: any) {
     console.error('❌ Error en el controlador de login:', error);

@@ -2,16 +2,93 @@ import { Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { crearNotificacion } from '../helpers/notificacion.helper';
 
+interface UsuarioToken {
+    id?: number | string;
+    userId?: number | string;
+    sub?: number | string;
+    rol?: number | string;
+    tipo_rol?: number | string;
+    id_rol?: number | string;
+    rol_id?: number | string;
+    role?: number | string;
+}
+
+type RequestAutenticada = Request & {
+    user?: UsuarioToken;
+    usuario?: UsuarioToken;
+};
+
+const ROLES = {
+    ADMIN: 1,
+    LIDER_PROYECTO: 2,
+    ANALISTA_PMO: 3,
+    SPONSOR: 4,
+    MIEMBRO_APOYO: 5,
+} as const;
+
+function obtenerUsuarioAutenticado(req: Request): UsuarioToken | undefined {
+    const reqExt = req as RequestAutenticada;
+    return reqExt.usuario ?? reqExt.user;
+}
+
+function obtenerRolUsuario(req: Request): number {
+    const usuario = obtenerUsuarioAutenticado(req);
+    const raw =
+        usuario?.rol ??
+        usuario?.tipo_rol ??
+        usuario?.id_rol ??
+        usuario?.rol_id ??
+        usuario?.role ??
+        0;
+
+    const num = Number(raw);
+    if ([1, 2, 3, 4, 5].includes(num)) {
+        return num;
+    }
+
+    const limpio = String(raw ?? '').trim().toUpperCase();
+    if (limpio === 'ADMIN' || limpio === 'ADMINISTRADOR') return ROLES.ADMIN;
+    if (limpio.includes('LIDER') || limpio.includes('LÍDER')) return ROLES.LIDER_PROYECTO;
+    if (limpio.includes('ANALISTA')) return ROLES.ANALISTA_PMO;
+    if (limpio === 'SPONSOR') return ROLES.SPONSOR;
+    if (limpio.includes('MIEMBRO') || limpio.includes('APOYO')) return ROLES.MIEMBRO_APOYO;
+
+    return 0;
+}
+
+function validarPermisoEscrituraRecursos(req: Request): { permitido: boolean; motivo: string } {
+    const rol = obtenerRolUsuario(req);
+
+    if (rol === ROLES.MIEMBRO_APOYO) {
+        return {
+            permitido: false,
+            motivo: 'Acceso prohibido: el rol Miembro / Apoyo es de solo lectura y no puede asignar ni remover recursos.'
+        };
+    }
+
+    if (rol === ROLES.SPONSOR) {
+        return {
+            permitido: false,
+            motivo: 'Acceso prohibido: el rol Sponsor es de solo lectura y no puede asignar ni remover recursos.'
+        };
+    }
+
+    if (rol !== ROLES.ADMIN && rol !== ROLES.LIDER_PROYECTO) {
+        return {
+            permitido: false,
+            motivo: 'Acceso prohibido: tu rol no tiene permisos para gestionar asignaciones de recursos.'
+        };
+    }
+
+    return { permitido: true, motivo: '' };
+}
+
 function resolverUsuarioId(req: Request): number | null {
-    const reqExt = req as Request & {
-        user?: { id?: number | string; userId?: number | string };
-        usuario?: { id?: number | string; userId?: number | string };
-    };
+    const usuario = obtenerUsuarioAutenticado(req);
     const candidato =
-        reqExt.user?.id ??
-        reqExt.user?.userId ??
-        reqExt.usuario?.id ??
-        reqExt.usuario?.userId ??
+        usuario?.id ??
+        usuario?.userId ??
+        usuario?.sub ??
         req.body?.idUsuario ??
         req.body?.id_usuario ??
         null;
@@ -26,38 +103,65 @@ export const obtenerRecursosProyecto = async (
 ): Promise<Response> => {
     try {
         const { idProyecto } = req.params;
+        const rol = obtenerRolUsuario(req);
+        const actorId = resolverUsuarioId(req);
 
-        const [asignaciones, usuarios] = await Promise.all([
-            prisma.asignacionRecurso.findMany({
-                where: { proyecto_id: idProyecto },
-                include: {
-                    usuario: {
-                        select: {
-                            id: true,
-                            nombre: true,
-                            correo: true,
-                            id_rol: true,
-                            roles: {
-                                select: { nombre_rol: true }
-                            }
+        if (rol === ROLES.MIEMBRO_APOYO) {
+            if (!actorId) {
+                return res.status(403).json({
+                    success: false,
+                    error: 'Acceso prohibido: no se pudo validar tu identidad.'
+                });
+            }
+
+            const asignacionPropia = await prisma.asignacionRecurso.findFirst({
+                where: {
+                    proyecto_id: idProyecto,
+                    usuario_id: actorId
+                }
+            });
+
+            if (!asignacionPropia) {
+                return res.status(403).json({
+                    success: false,
+                    error: 'Acceso prohibido: este proyecto no está asignado a tu perfil.'
+                });
+            }
+        }
+
+        const asignaciones = await prisma.asignacionRecurso.findMany({
+            where: { proyecto_id: idProyecto },
+            include: {
+                usuario: {
+                    select: {
+                        id: true,
+                        nombre: true,
+                        correo: true,
+                        id_rol: true,
+                        roles: {
+                            select: { nombre_rol: true }
                         }
                     }
-                },
-                orderBy: { created_at: 'desc' }
-            }),
-            prisma.usuario.findMany({
-                select: {
-                    id: true,
-                    nombre: true,
-                    correo: true,
-                    id_rol: true,
-                    roles: {
-                        select: { nombre_rol: true }
-                    }
-                },
-                orderBy: { nombre: 'asc' }
-            })
-        ]);
+                }
+            },
+            orderBy: { created_at: 'desc' }
+        });
+
+        const puedeListarUsuariosDisponibles = rol === ROLES.ADMIN || rol === ROLES.LIDER_PROYECTO;
+        const usuarios = puedeListarUsuariosDisponibles
+            ? await prisma.usuario.findMany({
+                  select: {
+                      id: true,
+                      nombre: true,
+                      correo: true,
+                      id_rol: true,
+                      roles: {
+                          select: { nombre_rol: true }
+                      }
+                  },
+                  orderBy: { nombre: 'asc' }
+              })
+            : [];
 
         return res.status(200).json({
             success: true,
@@ -77,6 +181,15 @@ export const asignarRecursoProyecto = async (
     req: Request<{ idProyecto: string }>,
     res: Response
 ): Promise<Response> => {
+    const validacion = validarPermisoEscrituraRecursos(req);
+    if (!validacion.permitido) {
+        return res.status(403).json({
+            success: false,
+            error: validacion.motivo,
+            message: validacion.motivo
+        });
+    }
+
     try {
         const { idProyecto } = req.params;
         const usuarioIdRaw = req.body.usuario_id ?? req.body.idUsuario ?? req.body.usuarioId;
@@ -141,7 +254,6 @@ export const asignarRecursoProyecto = async (
             return creada;
         });
 
-        // Notificar al integrante asignado (si quien asignó es distinto)
         if (actorId !== usuarioId) {
             await crearNotificacion({
                 idUsuario: usuarioId,
@@ -169,6 +281,15 @@ export const eliminarAsignacionRecurso = async (
     req: Request<{ id: string }>,
     res: Response
 ): Promise<Response> => {
+    const validacion = validarPermisoEscrituraRecursos(req);
+    if (!validacion.permitido) {
+        return res.status(403).json({
+            success: false,
+            error: validacion.motivo,
+            message: validacion.motivo
+        });
+    }
+
     try {
         const id = Number(req.params.id);
         const actorId = resolverUsuarioId(req);
@@ -201,7 +322,6 @@ export const eliminarAsignacionRecurso = async (
             return res.status(404).json({ success: false, error: 'Asignación no encontrada.' });
         }
 
-        // Notificar al integrante removido (si quien removió es distinto)
         if (actorId !== eliminada.usuario_id) {
             await crearNotificacion({
                 idUsuario: eliminada.usuario_id,
