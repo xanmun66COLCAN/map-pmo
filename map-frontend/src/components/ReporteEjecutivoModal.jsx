@@ -30,6 +30,22 @@ function parsearFecha(valor) {
   return Number.isNaN(fecha.getTime()) ? null : fecha;
 }
 
+function calcularAvancePorTiempo(fechaInicioRaw, fechaFinRaw) {
+  const inicio = parsearFecha(fechaInicioRaw);
+  const fin = parsearFecha(fechaFinRaw);
+  if (!inicio || !fin) return 0;
+
+  const inicioMs = Date.UTC(inicio.getFullYear(), inicio.getMonth(), inicio.getDate());
+  const finMs = Date.UTC(fin.getFullYear(), fin.getMonth(), fin.getDate());
+  if (finMs <= inicioMs) return 0;
+
+  const ahora = new Date();
+  const hoyMs = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+
+  const porcentaje = ((hoyMs - inicioMs) / (finMs - inicioMs)) * 100;
+  return Math.round(Math.min(Math.max(porcentaje, 0), 100));
+}
+
 function formatearFecha(valor) {
   if (valor === undefined || valor === null || String(valor).trim() === '') return 'N/A';
   const fecha = parsearFecha(valor);
@@ -252,7 +268,7 @@ export default function ReporteEjecutivoModal({
   const costoReal = Number(proyecto.costo_real ?? 0);
   const variacion = presupuesto - costoReal;
   const sobrePresupuesto = costoReal > presupuesto;
-  const avance = Math.min(Math.max(Number(proyecto.porcentaje_avance ?? 0), 0), 100);
+  const avance = calcularAvancePorTiempo(proyecto.fecha_inicio, proyecto.fecha_fin);
 
   const listaKpis = resolverArreglo([
     kpis,

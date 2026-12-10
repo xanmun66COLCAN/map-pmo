@@ -48,8 +48,28 @@ const DetalleProyecto = () => {
         responsable_pendientes: ""
     });
     const [guardandoBitacora, setGuardandoBitacora] = useState(false);
+    const parseUtcDayMs = (valorFecha) => {
+        // Estados para el formulario de nuevo KPI
+        if (!valorFecha) return null;
+        const match = String(valorFecha).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!match) return null;
+        const [, year, month, day] = match.map(Number);
+        return Date.UTC(year, month - 1, day);
+    };
 
-    // Estados para el formulario de nuevo KPI
+    const calcularAvancePorTiempo = (fechaInicioRaw, fechaFinRaw) => {
+        const inicioMs = parseUtcDayMs(fechaInicioRaw);
+        const finMs = parseUtcDayMs(fechaFinRaw);
+        if (inicioMs === null || finMs === null || finMs <= inicioMs) {
+            return 0;
+        }
+
+        const ahora = new Date();
+        const hoyMs = Date.UTC(ahora.getFullYear(), ahora.getMonth(), ahora.getDate());
+
+        const porcentaje = ((hoyMs - inicioMs) / (finMs - inicioMs)) * 100;
+        return Math.min(Math.max(porcentaje, 0), 100);
+    };
     const [mostrarFormKpi, setMostrarFormKpi] = useState(false);
     const [nuevoKpi, setNuevoKpi] = useState({
         nombre: "",
@@ -203,14 +223,27 @@ const DetalleProyecto = () => {
         return () => { active = false; };
     }, [id, navigate]);
 
-    const handleChange = (e) => {
+   const handleChange = (e) => {
         if (!puedeEditar) return;
         const { name, value } = e.target;
         if (name === "estado" && !puedeCambiarEstado) return;
-        setFormData((prev) => ({
-            ...prev,
-            [name]: value
-        }));
+
+        setFormData((prev) => {
+            const actualizado = {
+                ...prev,
+                [name]: value,
+            };
+
+            if (name === "fecha_inicio" || name === "fecha_fin") {
+                const nuevoAvance = calcularAvancePorTiempo(
+                    actualizado.fecha_inicio,
+                    actualizado.fecha_fin
+                );
+                actualizado.porcentaje_avance = Math.round(nuevoAvance);
+            }
+
+            return actualizado;
+        });
     };
 
     const handleSave = async () => {
@@ -1004,20 +1037,22 @@ const DetalleProyecto = () => {
                         )}
                     </div>
 
-                    {/* Porcentaje de Avance (%) */}
+                   {/* Porcentaje de Avance (%) */}
                     <div className="bg-[#13111C] border border-[#2D2845] p-4 rounded-xl flex flex-col justify-between">
                         <span className="text-[10px] text-[#94A3B8] uppercase tracking-wider font-bold mb-1 flex items-center gap-1">
                             <TrendingUp size={12} /> Porcentaje de Avance (%)
                         </span>
                         {(() => {
-                            const avanceCalculado = Number(proyecto.porcentaje_avance || 0);
+                            const fechaIniActiva = editandoActivo ? formData.fecha_inicio : proyecto.fecha_inicio;
+                            const fechaFinActiva = editandoActivo ? formData.fecha_fin : proyecto.fecha_fin;
+                            const avanceCalculado = calcularAvancePorTiempo(fechaIniActiva, fechaFinActiva);
 
                             return (
                                 <div className="flex items-center gap-2 mt-1">
                                     <div className="flex-1 bg-[#0B0A0F] h-2 rounded-full overflow-hidden border border-[#2D2845]">
                                         <div
                                             className="bg-purple-500 h-full rounded-full transition-all duration-500"
-                                            style={{ width: `${Math.min(Math.max(avanceCalculado, 0), 100)}%` }}
+                                            style={{ width: `${avanceCalculado}%` }}
                                         ></div>
                                     </div>
                                     <span className="text-sm font-bold text-purple-300">{Math.round(avanceCalculado)}%</span>
