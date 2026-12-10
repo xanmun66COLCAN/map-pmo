@@ -158,9 +158,7 @@ const DetalleProyecto = () => {
                     api.get(`/proyectos/${id}`),
                     api.get(`/proyectos/${id}/bitacora`).catch(() => ({ data: { data: [] } })),
                     api.get(`/comites?idProyecto=${id}`).catch(() => ({ data: { data: [] } })),
-                    // Ajusta según el prefijo donde esté montado kpi.routes.ts o proyecto.routes.ts:
                     api.get(`/kpis/proyecto/${id}`).catch(() => ({ data: { data: [] } })),
-                    // Ajusta según el prefijo donde esté montado recursos.routes.ts:
                     api.get(`/recursos/proyecto/${id}`).catch(() => ({ data: { data: [] } })),
                 ]);
 
@@ -331,6 +329,7 @@ const DetalleProyecto = () => {
 
                             {/* Botón Reporte Ejecutivo (Base) */}
                             <button
+                                type="button"
                                 onClick={() => setMostrarModalReporte(true)}
                                 className="bg-purple-600 hover:bg-purple-500 text-white text-xs px-3.5 py-2 rounded-lg font-bold flex items-center gap-1.5 transition-all shadow-lg shadow-purple-500/20 cursor-pointer"
                             >
@@ -1234,7 +1233,7 @@ const DetalleProyecto = () => {
                     comites={comites}
                     kpis={kpis}
                     recursos={asignaciones}
-                    onClose={() => setMostrarReporteEjecutivo(false)}
+                    onClose={() => setMostrarModalReporte(false)}
                 />
             )}
 
