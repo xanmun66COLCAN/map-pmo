@@ -19,6 +19,9 @@ const DetalleProyecto = () => {
     const [saving, setSaving] = useState(false);
     const [showDebug, setShowDebug] = useState(false);
     const [comiteSeleccionado, setComiteSeleccionado] = useState(null);
+    // Estados adicionales en DetalleProyecto (si aún no existen)
+    const [kpis, setKpis] = useState([]);
+    const [asignaciones, setAsignaciones] = useState([]);
     const [mostrarModalEditar, setMostrarModalEditar] = useState(false);
     const [nuevaFechaHora, setNuevaFechaHora] = useState("");
 
@@ -139,16 +142,26 @@ const DetalleProyecto = () => {
         }
     };
 
-    // Cargar Proyecto, Bitácora y Comités
+    // Cargar Proyecto, Bitácora, Comités, KPIs y Recursos
     useEffect(() => {
         let active = true;
         const cargarDatos = async () => {
             try {
                 setLoading(true);
-                const [resProyecto, resBitacora, resComites] = await Promise.all([
+                const [
+                    resProyecto,
+                    resBitacora,
+                    resComites,
+                    resKpis,
+                    resRecursos,
+                ] = await Promise.all([
                     api.get(`/proyectos/${id}`),
                     api.get(`/proyectos/${id}/bitacora`).catch(() => ({ data: { data: [] } })),
-                    api.get(`/comites?idProyecto=${id}`).catch(() => ({ data: { data: [] } }))
+                    api.get(`/comites?idProyecto=${id}`).catch(() => ({ data: { data: [] } })),
+                    // Ajusta según el prefijo donde esté montado kpi.routes.ts o proyecto.routes.ts:
+                    api.get(`/kpis/proyecto/${id}`).catch(() => ({ data: { data: [] } })),
+                    // Ajusta según el prefijo donde esté montado recursos.routes.ts:
+                    api.get(`/recursos/proyecto/${id}`).catch(() => ({ data: { data: [] } })),
                 ]);
 
                 if (!active) return;
@@ -161,10 +174,23 @@ const DetalleProyecto = () => {
                         ? (resComites.data?.data || resComites.data)
                         : (datosProyecto.comites || datosProyecto.Comite || []);
 
+                const datosKpis =
+                    resKpis.data?.data ||
+                    resKpis.data?.kpis ||
+                    (Array.isArray(resKpis.data) ? resKpis.data : []);
+
+                const datosRecursos =
+                    resRecursos.data?.data ||
+                    resRecursos.data?.recursos ||
+                    resRecursos.data?.asignaciones ||
+                    (Array.isArray(resRecursos.data) ? resRecursos.data : []);
+
                 setProyecto(datosProyecto);
                 setFormData(datosProyecto);
                 setBitacora(Array.isArray(datosBitacora) ? datosBitacora : []);
                 setComites(Array.isArray(datosComites) ? datosComites : []);
+                setKpis(Array.isArray(datosKpis) ? datosKpis : []);
+                setAsignaciones(Array.isArray(datosRecursos) ? datosRecursos : []);
                 setError("");
             } catch (err) {
                 if (!active) return;
@@ -1205,7 +1231,10 @@ const DetalleProyecto = () => {
                 <ReporteEjecutivoModal
                     proyecto={proyecto}
                     bitacora={bitacora}
-                    onClose={() => setMostrarModalReporte(false)}
+                    comites={comites}
+                    kpis={kpis}
+                    recursos={asignaciones}
+                    onClose={() => setMostrarReporteEjecutivo(false)}
                 />
             )}
 
